@@ -116,3 +116,14 @@ target_include_directories(test_ownerdiag_store PRIVATE
     QKernel/Include
 )
 add_test(NAME ownerdiag_store COMMAND test_ownerdiag_store)
+
+add_executable(test_tpm_probe_policy
+    tools/tests/test_tpm_probe_policy.cpp
+)
+target_include_directories(test_tpm_probe_policy PRIVATE
+    QCCore/Include
+    kernel/Boot
+    QSecurityCenter/Include
+    QKernel/Include
+)
+add_test(NAME tpm_probe_policy COMMAND test_tpm_probe_policy)

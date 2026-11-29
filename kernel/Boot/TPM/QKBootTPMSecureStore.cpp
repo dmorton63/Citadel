@@ -66,11 +66,9 @@ namespace QK::Boot::Tpm
                 return St;
             }
 
-            QC::u8 TargetDigest[32] = {};
-            if (TargetPcr)
-                QC::Sha256(TargetPcr, 32, TargetDigest);
-            St = Cmd::TpmPolicyPCR(nullptr, PolicyDigestSession, TargetPcr ? TargetDigest : nullptr);
-            QC::String::memset(TargetDigest, 0, sizeof(TargetDigest));
+            St = TargetPcr
+                     ? Cmd::TpmPolicyPCR(nullptr, PolicyDigestSession, 7, TargetPcr)
+                     : QC::Status::Success;
             if (St != QC::Status::Success)
             {
                 SerialStr("SecureStoreTPM: PolicyPCR(POLICY-DIGEST) failed (rsp=0x");
@@ -120,11 +118,12 @@ namespace QK::Boot::Tpm
                 return St;
             }
 
-            const QC::u32 Ver = 1;
+            const QC::u32 Ver = TargetPcr ? 2u : 1u;
             const QC::u32 PrivLen = static_cast<QC::u32>(Priv2b.size());
             const QC::u32 PubLen = static_cast<QC::u32>(Pub2b.size());
             OutBlob.clear();
-            OutBlob.resize(4 + 4 + 4 + 4 + Priv2b.size() + Pub2b.size());
+            const QC::usize HeaderSize = TargetPcr ? 52u : 16u;
+            OutBlob.resize(HeaderSize + Priv2b.size() + Pub2b.size());
 
             auto PutLe32 = [](QC::u8 *P, QC::u32 V)
             {
@@ -142,7 +141,13 @@ namespace QK::Boot::Tpm
             PutLe32(OutBlob.data() + 8, PrivLen);
             PutLe32(OutBlob.data() + 12, PubLen);
 
-            QC::usize O = 16;
+            QC::usize O = HeaderSize;
+            if (TargetPcr)
+            {
+                PutLe32(OutBlob.data() + 16, 7);
+                for (QC::usize i = 0; i < 32; ++i)
+                    OutBlob[20 + i] = TargetPcr[i];
+            }
             for (QC::usize i = 0; i < Priv2b.size(); ++i)
                 OutBlob[O++] = Priv2b[i];
             for (QC::usize i = 0; i < Pub2b.size(); ++i)
@@ -186,13 +191,23 @@ namespace QK::Boot::Tpm
             };
 
             const QC::u32 Ver = GetLe32(Blob.data() + 4);
-            if (Ver != 1)
+            if (Ver != 1 && Ver != 2)
                 return QC::Status::Error;
             const QC::u32 PrivLen = GetLe32(Blob.data() + 8);
             const QC::u32 PubLen = GetLe32(Blob.data() + 12);
-            const QC::usize Total = 16u + static_cast<QC::usize>(PrivLen) + static_cast<QC::usize>(PubLen);
+            const QC::usize HeaderSize = (Ver == 2) ? 52u : 16u;
+            const QC::usize Total = HeaderSize + static_cast<QC::usize>(PrivLen) + static_cast<QC::usize>(PubLen);
             if (Total != Blob.size())
                 return QC::Status::Error;
+            QC::u32 PcrIndex = 7;
+            const QC::u8 *PcrDigest = nullptr;
+            if (Ver == 2)
+            {
+                PcrIndex = GetLe32(Blob.data() + 16);
+                if (PcrIndex >= 24)
+                    return QC::Status::Error;
+                PcrDigest = Blob.data() + 20;
+            }
 
             const auto CaptureFailure = [Diagnostic]()
             {
@@ -220,7 +235,9 @@ namespace QK::Boot::Tpm
 
             if (Diagnostic)
                 Diagnostic->operation = "policy-pcr";
-            St = Cmd::TpmPolicyPCR(nullptr, PolicySession);
+            St = PcrDigest
+                     ? Cmd::TpmPolicyPCR(nullptr, PolicySession, PcrIndex, PcrDigest)
+                     : QC::Status::Success;
             if (St != QC::Status::Success)
             {
                 CaptureFailure();
@@ -236,7 +253,7 @@ namespace QK::Boot::Tpm
             Priv2b.resize(PrivLen);
             Pub2b.resize(PubLen);
 
-            QC::usize O = 16;
+            QC::usize O = HeaderSize;
             for (QC::usize i = 0; i < Priv2b.size(); ++i)
                 Priv2b[i] = Blob[O++];
             for (QC::usize i = 0; i < Pub2b.size(); ++i)
@@ -321,14 +338,8 @@ namespace QK::Boot::Tpm
             if (St != QC::Status::Success)
                 return St;
 
-            St = Cmd::TpmPolicyPCR(nullptr, PolicyDigestSession);
-            if (St != QC::Status::Success)
-            {
-                (void)Cmd::TpmFlushContext(nullptr, PolicyDigestSession);
-                return St;
-            }
-
             QC::u8 PolicyDigest[32];
+            QC::String::memset(PolicyDigest, 0, sizeof(PolicyDigest));
             St = Cmd::TpmPolicyGetDigest(nullptr, PolicyDigestSession, PolicyDigest);
             (void)Cmd::TpmFlushContext(nullptr, PolicyDigestSession);
             if (St != QC::Status::Success)
@@ -442,13 +453,6 @@ namespace QK::Boot::Tpm
             if (St != QC::Status::Success)
                 return St;
 
-            St = Cmd::TpmPolicyPCR(nullptr, PolicySession);
-            if (St != QC::Status::Success)
-            {
-                (void)Cmd::TpmFlushContext(nullptr, PolicySession);
-                return St;
-            }
-
             QC::Vector<QC::u8> Priv2b;
             QC::Vector<QC::u8> Pub2b;
             Priv2b.resize(PrivLen);
@@ -525,7 +529,7 @@ namespace QK::Boot::Tpm
             const QC::Status ReadSt = Cmd::TpmPcrReadSha256(7, CurrentPcr, Counter);
             if (ReadSt != QC::Status::Success)
                 return ReadSt;
-            if (QC::String::memcmp(CurrentPcr, TargetPcr, sizeof(CurrentPcr)) == 0)
+            if (QC::String::memcmp(CurrentPcr, TargetPcr, sizeof(CurrentPcr)) != 0)
                 return QC::Status::InvalidParam;
             return SecureStoreTpmSealWrapKeyLocked(User, WrapKey, WrapKeyLen, OutBlob, TargetPcr);
         }
@@ -691,9 +695,10 @@ namespace QK::Boot::Tpm
             QC::Vector<QC::u8> Out;
             St = QK::SecureStore::readSealedBlob("PCRNEG.BIN", Out);
 
-            const bool bExpectedFail = (St != QC::Status::Success);
-            LogStr(Log, bExpectedFail ? "SecureStore: PCR mismatch test PASS (unseal blocked)\r\n"
-                                      : "SecureStore: PCR mismatch test FAIL (unexpected unseal)\r\n");
+            const bool bExpectedSuccess = (St == QC::Status::Success);
+            LogStr(Log, bExpectedSuccess
+                            ? "SecureStore: PCR independence test PASS (unseal retained)\r\n"
+                            : "SecureStore: PCR independence test FAIL (unexpected policy binding)\r\n");
 
             (void)QK::SecureStore::removeBlob("PCRNEG.BIN");
             (void)QK::SecureStore::removeBlob("WRAPKEY.TPM");

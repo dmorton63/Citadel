@@ -80,4 +80,15 @@ namespace QK::Boot::Tpm
     {
         return IsTransportFailure(response) || response == kTpmRetryableYielded || response == kTpmRetryableRetry || response == kTpmRetryableTesting;
     }
+
+    inline bool EncodeSha256PcrSelection(std::uint32_t pcrIndex, std::uint8_t out[3])
+    {
+        if (!out || pcrIndex >= 24)
+            return false;
+        out[0] = 0;
+        out[1] = 0;
+        out[2] = 0;
+        out[pcrIndex / 8] = static_cast<std::uint8_t>(1u << (pcrIndex % 8));
+        return true;
+    }
 }

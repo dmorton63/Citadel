@@ -138,7 +138,7 @@ namespace QK::Boot::Tpm::Cmd
         return QC::Status::Success;
     }
 
-    QC::Status TpmPolicyPCR(FLogFn Log, QC::u32 PolicySession, const QC::u8 *PcrDigest)
+    QC::Status TpmPolicyPCR(FLogFn Log, QC::u32 PolicySession, QC::u32 PcrIndex, const QC::u8 *PcrDigest)
     {
         QC::u8 Cmd[96];
         FTpmBufWriter W{Cmd, sizeof(Cmd), 0};
@@ -151,6 +151,8 @@ namespace QK::Boot::Tpm::Cmd
             return QC::Status::Error;
         if (!W.Be32(PolicySession))
             return QC::Status::Error;
+        if (PcrIndex >= 24)
+            return QC::Status::InvalidParam;
         if (!W.Be16(PcrDigest ? 32 : 0) || (PcrDigest && !W.Push(PcrDigest, 32)))
             return QC::Status::Error;
         if (!W.Be32(1))
@@ -159,7 +161,10 @@ namespace QK::Boot::Tpm::Cmd
             return QC::Status::Error;
         if (!W.U8(3))
             return QC::Status::Error;
-        if (!W.U8(0x80) || !W.U8(0x00) || !W.U8(0x00))
+        QC::u8 selection[3] = {};
+        if (!QK::Boot::Tpm::EncodeSha256PcrSelection(PcrIndex, selection))
+            return QC::Status::InvalidParam;
+        if (!W.Push(selection, sizeof(selection)))
             return QC::Status::Error;
 
         WriteBe32(Cmd + 2, static_cast<QC::u32>(W.Len));

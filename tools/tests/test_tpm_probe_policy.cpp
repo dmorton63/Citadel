@@ -42,6 +42,15 @@ int main()
     assert(!StartMethodRequestsAcpiStart(6));
     assert(!StartMethodRequestsAcpiStart(7));
 
+    std::uint8_t selection[3] = {};
+    assert(QK::Boot::Tpm::EncodeSha256PcrSelection(3, selection));
+    assert(selection[0] == 0x08 && selection[1] == 0 && selection[2] == 0);
+    assert(QK::Boot::Tpm::EncodeSha256PcrSelection(7, selection));
+    assert(selection[0] == 0x80 && selection[1] == 0 && selection[2] == 0);
+    assert(QK::Boot::Tpm::EncodeSha256PcrSelection(23, selection));
+    assert(selection[0] == 0 && selection[1] == 0 && selection[2] == 0x80);
+    assert(!QK::Boot::Tpm::EncodeSha256PcrSelection(24, selection));
+
     assert(!ShouldUseInteractiveTerminalFallbackForStartupMode(StartupMode::Desktop));
     assert(!ShouldUseInteractiveTerminalFallbackForStartupMode(StartupMode::Network));
     assert(ShouldUseInteractiveTerminalFallbackForStartupMode(StartupMode::Terminal));
