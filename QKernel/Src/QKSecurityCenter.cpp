@@ -1454,6 +1454,17 @@ namespace QK
             return st;
         }
 
+        if (m_mode == Mode::Bypass)
+        {
+            clearOwnerSessionKeys();
+            m_ownerUnlocked = true;
+            m_unlockState = UnlockState::Unlocked;
+            m_ownerFailCount = 0;
+            m_ownerBackoffMs = 0;
+            m_ownerLockoutUntilMs = 0;
+            return QC::Status::Success;
+        }
+
         if (!activateSession)
         {
             clearOwnerSessionKeys();
