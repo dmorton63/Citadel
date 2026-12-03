@@ -1475,7 +1475,7 @@ namespace QK
         st = deriveVaultRootKey(m_ownerUmk, rec.username, kVaultVersion, m_ownerVrk);
         if (st != QC::Status::Success)
         {
-            if (st == QC::Status::NotSupported && m_mode == Mode::Bypass)
+            if (m_mode == Mode::Bypass)
             {
                 m_ownerVrkReady = false;
             }
@@ -1601,7 +1601,7 @@ namespace QK
             st = deriveVaultRootKey(m_ownerUmk, rec.v2.username, kVaultVersion, m_ownerVrk);
             if (st != QC::Status::Success)
             {
-                if (st == QC::Status::NotSupported && m_mode == Mode::Bypass)
+                if (m_mode == Mode::Bypass)
                 {
                     m_ownerVrkReady = false;
                 }

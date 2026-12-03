@@ -516,7 +516,13 @@ namespace QK::CmdCenter
             else if (st == QC::Status::Busy)
                 ctx.writeLine("sys_user_enroll: already enrolled");
             else
-                ctx.writeLine("sys_user_enroll: failed");
+            {
+                char msg[128];
+                QC::String::strncpy(msg, "sys_user_enroll: failed status=", sizeof(msg) - 1);
+                const QC::usize used = QC::String::strlen(msg);
+                QC::String::strncpy(msg + used, statusName(st), sizeof(msg) - 1 - used);
+                ctx.writeLine(msg);
+            }
             return true;
         }
 
