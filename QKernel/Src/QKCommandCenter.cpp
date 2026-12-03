@@ -528,11 +528,37 @@ namespace QK::CmdCenter
 
         static bool cmdSysSecureReset(const char *args, const QC::Cmd::Context &ctx, void *)
         {
-            (void)args;
             auto &sc = QK::SecurityCenter::instance();
-            if (sc.mode() == QK::SecurityCenter::Mode::Enforce)
+            char confirm[16] = {};
+            const char *p = args;
+            QC::usize pi = 0;
+            if (p)
             {
-                ctx.writeLine("sys_secure_reset: refused; ENFORCE mode requires recovery tooling");
+                while (*p == ' ' || *p == '\t')
+                    ++p;
+                while (*p && *p != ' ' && *p != '\t' && pi + 1 < sizeof(confirm))
+                    confirm[pi++] = *p++;
+            }
+            confirm[pi] = '\0';
+            bool confirmed = (QC::String::strlen(confirm) == 7);
+            if (confirmed)
+            {
+                const char expected[] = "confirm";
+                for (QC::usize i = 0; i < 7; ++i)
+                {
+                    char c = confirm[i];
+                    if (c >= 'A' && c <= 'Z')
+                        c = static_cast<char>(c + ('a' - 'A'));
+                    if (c != expected[i])
+                    {
+                        confirmed = false;
+                        break;
+                    }
+                }
+            }
+            if (!confirmed)
+            {
+                ctx.writeLine("usage: sys_secure_reset confirm");
                 return true;
             }
             if (sc.ownerIsEnrolled())
