@@ -1199,6 +1199,13 @@ namespace QK
 
     QC::Status SecurityCenter::ensureSst()
     {
+        m_protectedStorageInitialized = ensureProtectedStorageLayout();
+        if (!m_protectedStorageInitialized)
+        {
+            QC_LOG_ERROR("SST", "stage=protected-storage status=%d", static_cast<QC::i32>(QC::Status::Error));
+            return QC::Status::Error;
+        }
+
         const QSC::SstStatus before = QSC::SecurityCenter::instance().sstStatus();
         const QC::Status st = QSC::SecurityCenter::instance().ensureSst();
         if (st != QC::Status::Success)
