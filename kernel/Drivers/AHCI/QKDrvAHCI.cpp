@@ -626,6 +626,16 @@ namespace
                                      write,
                                      m_dmaPhys,
                                      byteCount);
+                if (!write && (st == QC::Status::Timeout || st == QC::Status::Busy || st == QC::Status::Error))
+                {
+                    if (restartCommandEngine(true) == QC::Status::Success)
+                        st = issueAtaCommand(selectAtaDmaCommand(false, currentSector, chunk),
+                                             currentSector,
+                                             chunk,
+                                             false,
+                                             m_dmaPhys,
+                                             byteCount);
+                }
                 if (st != QC::Status::Success)
                     return st;
 
