@@ -1475,9 +1475,17 @@ namespace QK
         st = deriveVaultRootKey(m_ownerUmk, rec.username, kVaultVersion, m_ownerVrk);
         if (st != QC::Status::Success)
         {
-            if (m_mode == Mode::Bypass)
+            if (st == QC::Status::NotSupported ||
+                st == QC::Status::Error)
             {
                 m_ownerVrkReady = false;
+                clearOwnerSessionKeys();
+                m_ownerUnlocked = false;
+                m_unlockState = UnlockState::Locked;
+                m_ownerFailCount = 0;
+                m_ownerBackoffMs = 0;
+                m_ownerLockoutUntilMs = 0;
+                return QC::Status::Success;
             }
             else
             {
