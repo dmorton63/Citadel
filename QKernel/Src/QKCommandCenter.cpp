@@ -526,6 +526,34 @@ namespace QK::CmdCenter
             return true;
         }
 
+        static bool cmdSysSecureReset(const char *args, const QC::Cmd::Context &ctx, void *)
+        {
+            (void)args;
+            auto &sc = QK::SecurityCenter::instance();
+            if (sc.mode() == QK::SecurityCenter::Mode::Enforce)
+            {
+                ctx.writeLine("sys_secure_reset: refused; ENFORCE mode requires recovery tooling");
+                return true;
+            }
+            if (sc.ownerIsEnrolled())
+            {
+                ctx.writeLine("sys_secure_reset: refused; an Owner credential exists");
+                return true;
+            }
+
+            (void)QK::SecureStore::removeBlob("SSTWRAP");
+            (void)QK::SecureStore::removeBlob("WRAPKEY.TPM");
+            (void)QK::SecureStore::removeBlob("WRAPKRNL.TPM");
+            (void)QK::SecureStore::removeBlob("OWNERCRD");
+
+            const QC::Status st = sc.ensureSst();
+            if (st == QC::Status::Success)
+                ctx.writeLine("sys_secure_reset: ok");
+            else
+                ctx.writeLine("sys_secure_reset: failed");
+            return true;
+        }
+
         static bool cmdSysUserUnlock(const char *args, const QC::Cmd::Context &ctx, void *)
         {
             // usage: sys_user_unlock <user> <pass>
@@ -10997,6 +11025,7 @@ namespace QK::CmdCenter
         (void)reg.registerCommandExAccess("sys_trust_check", QC::Cmd::AccessLevel::SysAdmin, &cmdSysTrustCheck, nullptr, "Run trust gate check through SC dispatch");
         (void)reg.registerCommandExAccess("sys_update_verify", QC::Cmd::AccessLevel::SysAdmin, &cmdSysUpdateVerify, nullptr, "Run update verify gate through SC dispatch");
         (void)reg.registerCommandExAccess("sys_user_enroll", QC::Cmd::AccessLevel::User, &cmdSysUserEnroll, nullptr, "Enroll Owner credentials (sys_user_enroll <user> <pass>)");
+        (void)reg.registerCommandExAccess("sys_secure_reset", QC::Cmd::AccessLevel::Admin, &cmdSysSecureReset, nullptr, "Reset stale DEV TPM/SST state when no Owner exists (sys_secure_reset)");
         (void)reg.registerCommandExAccess("ownerdiag", QC::Cmd::AccessLevel::User, &cmdOwnerDiagnose, nullptr, "Read-only Owner credential diagnostic (ownerdiag)");
         (void)reg.registerCommandExAccess("ownerkernel", QC::Cmd::AccessLevel::User, &cmdOwnerAuthorizeKernel, nullptr, "Authorize a Kernel PCR 7 value using the existing Owner key");
         (void)reg.registerCommandExAccess("sys_user_unlock", QC::Cmd::AccessLevel::User, &cmdSysUserUnlock, nullptr, "Unlock Owner session (sys_user_unlock <user> <pass>)");
