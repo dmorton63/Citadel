@@ -124,8 +124,10 @@ namespace QK
                 return false;
             if (!ensureDir("/system/.sc"))
                 return false;
-            if (!ensureDir("/system/.sc/audit"))
-                return false;
+            // Audit logging is optional for SST provisioning.  A transient FAT32
+            // directory-write failure must not prevent recreation of the core
+            // SecureStore/Owner state.
+            (void)ensureDir("/system/.sc/audit");
             const QC::Status st = QK::SecureStore::ensureBaseDir();
             return st == QC::Status::Success || st == QC::Status::Busy;
         }
