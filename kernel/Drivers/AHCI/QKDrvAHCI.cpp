@@ -465,9 +465,9 @@ namespace
                     return st;
             }
 
-            if (!waitForClear(m_port->tfd, kAtaStatusBusy | kAtaStatusDrq, 1000000))
+            if (!waitForClear(m_port->tfd, kAtaStatusBusy | kAtaStatusDrq, 2000000))
                 return QC::Status::Timeout;
-            if (!waitForClear(m_port->ci, 0x1, 1000000))
+            if (!waitForClear(m_port->ci, 0x1, 2000000))
                 return QC::Status::Busy;
 
             AhciCommandHeader &header = m_cmdList[0];
@@ -510,7 +510,7 @@ namespace
             QC::memory_barrier();
             (void)m_port->ci;
 
-            QC::usize spins = 2000000;
+            QC::usize spins = 10000000;
             while (spins--)
             {
                 if ((m_port->ci & 0x1) == 0)
@@ -626,15 +626,24 @@ namespace
                                      write,
                                      m_dmaPhys,
                                      byteCount);
-                if (!write && (st == QC::Status::Timeout || st == QC::Status::Busy || st == QC::Status::Error))
+                if (st == QC::Status::Timeout || st == QC::Status::Busy || st == QC::Status::Error)
                 {
-                    if (restartCommandEngine(true) == QC::Status::Success)
-                        st = issueAtaCommand(selectAtaDmaCommand(false, currentSector, chunk),
+                    for (QC::u32 attempt = 0;
+                         attempt < 3 &&
+                         (st == QC::Status::Timeout || st == QC::Status::Busy || st == QC::Status::Error);
+                         ++attempt)
+                    {
+                        if (restartCommandEngine(true) != QC::Status::Success)
+                            break;
+                        if (write)
+                            QC::String::memcpy(m_dmaBuffer, bytes, byteCount);
+                        st = issueAtaCommand(selectAtaDmaCommand(write, currentSector, chunk),
                                              currentSector,
                                              chunk,
-                                             false,
+                                             write,
                                              m_dmaPhys,
                                              byteCount);
+                    }
                 }
                 if (st != QC::Status::Success)
                     return st;
