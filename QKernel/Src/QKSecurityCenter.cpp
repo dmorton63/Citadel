@@ -114,6 +114,13 @@ namespace QK
         {
             if (!path || !*path)
                 return false;
+            QFS::FileInfo info{};
+            const QC::Status statSt = QFS::VFS::instance().stat(path, &info);
+            if (statSt == QC::Status::Success)
+                return info.type == QFS::FileType::Directory;
+            if (statSt != QC::Status::NotFound)
+                return false;
+
             const QC::Status st = QFS::VFS::instance().createDir(path);
             return st == QC::Status::Success || st == QC::Status::Busy;
         }
