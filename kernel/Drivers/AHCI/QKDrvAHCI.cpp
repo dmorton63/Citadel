@@ -22,6 +22,7 @@ namespace
     static QKDrv::AHCI::LastFailureInfo g_lastFailure{};
 
     constexpr QC::u32 kAhciGlobalHostControlAe = (1u << 31);
+    constexpr QC::u32 kAhciGlobalHostControlIe = (1u << 1);
     constexpr QC::u32 kAhciPortCmdSt = (1u << 0);
     constexpr QC::u32 kAhciPortCmdClo = (1u << 3);
     constexpr QC::u32 kAhciPortCmdFre = (1u << 4);
@@ -409,7 +410,8 @@ namespace
 
             QArch::PCI::instance().enableBusMastering(m_pciDevice->address);
             QArch::PCI::instance().enableMemorySpace(m_pciDevice->address);
-            m_hba->ghc |= kAhciGlobalHostControlAe;
+            m_hba->ghc |= kAhciGlobalHostControlAe | kAhciGlobalHostControlIe;
+            m_port->ie = 0xFFFFFFFFU;
 
             m_cmdListPhys = earlyAllocatePage();
             m_receivedFisPhys = earlyAllocatePage();
