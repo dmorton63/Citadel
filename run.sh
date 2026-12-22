@@ -174,11 +174,7 @@ MACHINE_ARGS=()
 if [[ "${FIRMWARE}" == secureboot ]]; then
   MACHINE_ARGS=(-machine q35,smm=on)
 elif [[ "${TPM}" == true ]]; then
-  if [[ "${FIRMWARE}" == uefi ]]; then
-    MACHINE_ARGS=(-machine q35)
-  else
-    MACHINE_ARGS=(-machine pc)
-  fi
+  MACHINE_ARGS=(-machine q35)
 fi
 
 FIRMWARE_ARGS=()
