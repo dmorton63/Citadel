@@ -7,6 +7,7 @@
 #include "QCLogger.h"
 #include "QCBuiltins.h"
 #include "QKEventManager.h"
+#include "QFSVFS.h"
 
 namespace QK::Boot::Acpi
 {
@@ -267,6 +268,16 @@ namespace QK
 
             m_phase = Phase::PoweringOff;
             postShutdownPhaseEvent(QK::Event::Type::ShutdownNow, m_reason);
+            const QC::Status syncStatus = QFS::VFS::instance().syncAll();
+            if (syncStatus != QC::Status::Success)
+            {
+                QC_LOG_WARN(LOG_MODULE, "Filesystem sync failed before power transition (status=%d)",
+                            static_cast<QC::i32>(syncStatus));
+            }
+            else
+            {
+                QC_LOG_INFO(LOG_MODULE, "Filesystem sync complete before power transition");
+            }
             if (m_action == Action::Restart)
                 restartHardware();
             powerOffHardware();

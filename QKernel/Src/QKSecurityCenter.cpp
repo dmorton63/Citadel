@@ -1114,7 +1114,18 @@ namespace QK
                 compatCfg.baseDir = kOwnerCredCompatBaseDir;
                 st = QK::SecureStore::writeSealedBlob(kOwnerCredKey, &rec, sizeof(rec), compatCfg);
             }
-            return st;
+            if (st != QC::Status::Success)
+                return st;
+
+            OwnerCredAny written{};
+            st = readOwnerCred(written, true);
+            if (st != QC::Status::Success)
+                return st;
+            if (written.kind != OwnerCredKind::V2)
+                return QC::Status::Error;
+            if (QC::String::memcmp(&written.v2, &rec, sizeof(rec)) != 0)
+                return QC::Status::Error;
+            return QC::Status::Success;
         }
     }
 
