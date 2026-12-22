@@ -1327,7 +1327,7 @@ namespace QD
         {
             const char *user = self->m_chmodeUser ? self->m_chmodeUser->text() : nullptr;
             const char *pass = self->m_chmodePass ? self->m_chmodePass->text() : nullptr;
-            const QC::Status st = QK::SecurityCenter::instance().ownerUnlock(user, pass);
+            const QC::Status st = QK::SecurityCenter::instance().ownerUnlock(user, pass, false);
             if (st != QC::Status::Success)
             {
                 char msg[160];
