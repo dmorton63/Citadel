@@ -510,7 +510,10 @@ namespace QK::CmdCenter
                 return true;
             }
 
-            const QC::Status st = QK::SecurityCenter::instance().ownerEnroll(user, pass);
+            // Enrollment only persists/verifies the credential record. Deriving
+            // UMK/VRK session keys here can block a terminal or desktop command
+            // for too long; activation happens through the explicit unlock path.
+            const QC::Status st = QK::SecurityCenter::instance().ownerEnroll(user, pass, false);
             if (st == QC::Status::Success)
                 ctx.writeLine("sys_user_enroll: ok");
             else if (st == QC::Status::Busy)
