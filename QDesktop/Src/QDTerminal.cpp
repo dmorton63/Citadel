@@ -1244,7 +1244,7 @@ namespace QD
         const char *modeName = (lvl == QC::Cmd::AccessLevel::System) ? "System" : "Admin";
 
         QW::Rect hintBounds = {18, 20, static_cast<QC::u32>(DIALOG_WIDTH - 36), 40};
-        auto *hint = new QW::Controls::Label(m_chmodeWindow, "Enter credentials (fake) to elevate:", hintBounds);
+        auto *hint = new QW::Controls::Label(m_chmodeWindow, "Enter Owner credentials to elevate:", hintBounds);
         hint->setWordWrap(true);
         m_chmodeRoot->addChild(hint);
 
@@ -1743,7 +1743,17 @@ namespace QD
 
         if (streqIgnoreCase(cmd, "admin"))
         {
-            // Use the same UX behavior as chmode admin (dialog).
+            if (QK::SecurityCenter::instance().bypassEnabled())
+            {
+                setCallerAccess(static_cast<QC::u8>(QC::Cmd::AccessLevel::Admin));
+                appendLine("chmode: now admin");
+                return;
+            }
+            if (!QK::SecurityCenter::instance().ownerIsEnrolled())
+            {
+                appendLine("chmode: no Owner enrolled; use sys_user_enroll");
+                return;
+            }
             openChmodeDialog(static_cast<QC::u8>(QC::Cmd::AccessLevel::Admin));
             return;
         }
@@ -1787,6 +1797,17 @@ namespace QD
             else if (streqIgnoreCase(mode, "admin"))
             {
                 target = static_cast<QC::u8>(QC::Cmd::AccessLevel::Admin);
+                if (QK::SecurityCenter::instance().bypassEnabled())
+                {
+                    setCallerAccess(target);
+                    appendLine("chmode: now admin");
+                    return;
+                }
+                if (!QK::SecurityCenter::instance().ownerIsEnrolled())
+                {
+                    appendLine("chmode: no Owner enrolled; use sys_user_enroll");
+                    return;
+                }
                 needsDialog = true;
             }
             else if (streqIgnoreCase(mode, "system"))
