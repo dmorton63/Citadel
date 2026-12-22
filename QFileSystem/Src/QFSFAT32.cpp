@@ -521,6 +521,23 @@ namespace QFS
                     entryOnDisk.clusterLow = static_cast<QC::u16>(handle->startCluster & 0xFFFF);
                     if (!updateDirectoryEntry(handle->dirCluster, handle->dirEntryIndex, entryOnDisk))
                         status = QC::Status::Error;
+                    else
+                    {
+                        const QC::u32 entriesPerCluster = m_clusterSize / sizeof(FAT32DirEntry);
+                        const QC::u32 clusterOffset = handle->dirEntryIndex / entriesPerCluster;
+                        const QC::u32 cluster = traverseToCluster(handle->dirCluster, clusterOffset);
+                        if (cluster < 2 || cluster >= FAT32_BAD || !loadCluster(cluster))
+                            status = QC::Status::Error;
+                        else
+                        {
+                            auto *entries = reinterpret_cast<FAT32DirEntry *>(m_clusterBuffer);
+                            const QC::u32 indexWithinCluster = handle->dirEntryIndex % entriesPerCluster;
+                            FAT32DirEntry actual = entries[indexWithinCluster];
+                            if (actual.size != handle->size ||
+                                entryCluster(actual) != handle->startCluster)
+                                status = QC::Status::Error;
+                        }
+                    }
                 }
                 else
                     status = QC::Status::Error;
