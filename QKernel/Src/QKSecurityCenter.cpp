@@ -1485,6 +1485,18 @@ namespace QK
             return QC::Status::Success;
         }
 
+        const QSC::SstStatus sst = QSC::SecurityCenter::instance().sstStatus();
+        if (!sst.available || sst.generation == 0)
+        {
+            clearOwnerSessionKeys();
+            m_ownerUnlocked = false;
+            m_unlockState = UnlockState::Locked;
+            m_ownerFailCount = 0;
+            m_ownerBackoffMs = 0;
+            m_ownerLockoutUntilMs = 0;
+            return QC::Status::Success;
+        }
+
         st = deriveUserMasterKeyMemoryHard(rec.username, secret, rec.salt, rec.iterations, m_ownerUmk);
         if (st != QC::Status::Success)
             return st;
