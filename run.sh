@@ -210,7 +210,9 @@ fi
 
 SHARED_ARGS=()
 if [[ -d "${SHARED_DIR}" ]]; then
-  SHARED_ARGS=(-drive "file=fat:rw:${SHARED_DIR},format=raw,if=ide,index=1")
+    SHARED_ARGS=(
+        -drive "file=fat:rw:${SHARED_DIR},format=raw,if=ide,index=1"
+    )
 fi
 
 SYSTEM_ARGS=()
@@ -226,7 +228,16 @@ if [[ "${SYSTEM_VOL}" == true ]]; then
     echo "Note: format it as FAT in-guest before it can mount as /system."
   fi
   # Attach as primary master so IDE probe finds it for /system.
-  SYSTEM_ARGS=(-drive "file=${SYSTEM_DISK},if=ide,index=0,media=disk,format=qcow2")
+  if [[ "${TPM}" == true ]]; then
+    SYSTEM_ARGS=(
+        -drive "id=systemdisk,if=none,file=${SYSTEM_DISK},media=disk,format=qcow2"
+        -device "ide-hd,drive=systemdisk,bus=ide.0,unit=0"
+    )
+else
+    SYSTEM_ARGS=(
+        -drive "file=${SYSTEM_DISK},if=ide,index=0,media=disk,format=qcow2"
+    )
+fi
 fi
 
 INPUT_DEVICE=( -device usb-tablet,bus=xhci.0 )

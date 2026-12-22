@@ -1015,42 +1015,35 @@ if [ "$RUN_QEMU" = true ]; then
     fi
 
     SHARED_ARGS=()
-    if [ -d "${SHARED_DIR}" ]; then
-        echo -e "${GREEN}Mounting shared folder at ${SHARED_DIR}${NC}"
-        if [ "$TPM" = true ]; then
-            # In q35+TPM mode, explicitly attach the host share as a secondary IDE disk
-            # on the primary channel (unit=1).
-            SHARED_ARGS=(
-                -drive "id=shareddisk,if=none,file=fat:rw:${SHARED_DIR},format=raw"
-                -device "ide-hd,drive=shareddisk,bus=ide.0,unit=1"
-            )
-        else
-            SHARED_ARGS=(-drive "file=fat:rw:${SHARED_DIR},format=raw,if=ide,index=1")
-        fi
-    else
-        echo -e "${YELLOW}Shared folder not found at ${SHARED_DIR}; skipping host share (mkdir shared to enable).${NC}"
+    if [[ -d "${SHARED_DIR}" ]]; then
+        SHARED_ARGS=(
+            -drive "file=fat:rw:${SHARED_DIR},format=raw,if=ide,index=1"
+        )
     fi
 
     SYSTEM_ARGS=()
-    if [ "$SYSTEM_VOL" = true ]; then
+    if [[ "${SYSTEM_VOL}" == true ]]; then
         SYSTEM_DISK="${BUILD_DIR}/system.qcow2"
-        if ! command -v qemu-img &> /dev/null; then
-            echo -e "${RED}qemu-img not found (needed to create ${SYSTEM_DISK}). Install qemu-utils.${NC}"
+
+        if ! command -v qemu-img >/dev/null 2>&1; then
+            echo "qemu-img not found. Install qemu-utils." >&2
             exit 1
         fi
-        if [ ! -f "${SYSTEM_DISK}" ]; then
+
+        if [[ ! -f "${SYSTEM_DISK}" ]]; then
             qemu-img create -f qcow2 "${SYSTEM_DISK}" 256M >/dev/null
-            echo -e "${GREEN}Created system volume: ${SYSTEM_DISK}${NC}"
-            echo -e "${YELLOW}Note: format it as FAT in-guest before it can mount as /system.${NC}"
+            echo "Created system volume: ${SYSTEM_DISK}"
         fi
-        if [ "$TPM" = true ]; then
-            # In q35+TPM mode, explicitly attach the system disk as primary IDE master (unit=0).
+
+        if [[ "${TPM}" == true ]]; then
             SYSTEM_ARGS=(
                 -drive "id=systemdisk,if=none,file=${SYSTEM_DISK},media=disk,format=qcow2"
                 -device "ide-hd,drive=systemdisk,bus=ide.0,unit=0"
             )
         else
-            SYSTEM_ARGS=( -drive "file=${SYSTEM_DISK},if=ide,index=0,media=disk,format=qcow2" )
+            SYSTEM_ARGS=(
+                -drive "file=${SYSTEM_DISK},if=ide,index=0,media=disk,format=qcow2"
+            )
         fi
     fi
 
