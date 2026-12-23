@@ -305,7 +305,18 @@ namespace QW
 
         bool Container::onKeyDown(QC::u8 scancode, QC::u8 keycode, char character, QK::Event::Modifiers mods)
         {
-            if (m_focusedChild)
+            if (!m_parent && character == '\t' &&
+                !QK::Event::hasModifier(mods, QK::Event::Modifiers::Ctrl) &&
+                !QK::Event::hasModifier(mods, QK::Event::Modifiers::Alt))
+            {
+                if (QK::Event::hasModifier(mods, QK::Event::Modifiers::Shift))
+                    focusPrevious();
+                else
+                    focusNext();
+                return true;
+            }
+
+            if (m_focusedChild && m_focusedChild->isEnabled() && m_focusedChild->isVisible())
             {
                 return m_focusedChild->onKeyDown(scancode, keycode, character, mods);
             }
@@ -314,7 +325,7 @@ namespace QW
 
         bool Container::onKeyUp(QC::u8 scancode, QC::u8 keycode, QK::Event::Modifiers mods)
         {
-            if (m_focusedChild)
+            if (m_focusedChild && m_focusedChild->isEnabled() && m_focusedChild->isVisible())
             {
                 return m_focusedChild->onKeyUp(scancode, keycode, mods);
             }
@@ -343,72 +354,72 @@ namespace QW
 
         void Container::focusNext()
         {
-            if (m_children.empty())
-            {
-                return;
-            }
-
-            QC::usize startIndex = 0;
-
-            if (m_focusedChild)
-            {
-                for (QC::usize i = 0; i < m_children.size(); ++i)
-                {
-                    if (m_children[i] == m_focusedChild)
-                    {
-                        startIndex = i + 1;
-                        break;
-                    }
-                }
-            }
-
-            for (QC::usize i = 0; i < m_children.size(); ++i)
-            {
-                QC::usize index = (startIndex + i) % m_children.size();
-                IControl *child = m_children[index];
-                if (child->isEnabled() && child->isVisible())
-                {
-                    setFocusedChild(child);
-                    return;
-                }
-            }
+            moveFocus(false, true);
         }
 
         void Container::focusPrevious()
         {
-            if (m_children.empty())
+            moveFocus(true, true);
+        }
+
+        void Container::setFocused(bool focused)
+        {
+            ControlBase::setFocused(focused);
+            if (m_focusedChild)
+                m_focusedChild->setFocused(focused);
+        }
+
+        bool Container::moveFocus(bool reverse, bool wrap)
+        {
+            const QC::isize count = static_cast<QC::isize>(m_children.size());
+            QC::isize index = reverse ? count - 1 : 0;
+            if (m_focusedChild && m_focusedChild->isEnabled() && m_focusedChild->isVisible())
             {
-                return;
+                if (auto *panel = m_focusedChild->asPanel())
+                {
+                    if (panel->moveFocus(reverse, false))
+                        return true;
+                }
             }
-
-            QC::isize startIndex = static_cast<QC::isize>(m_children.size()) - 1;
-
             if (m_focusedChild)
             {
-                for (QC::usize i = 0; i < m_children.size(); ++i)
+                for (QC::isize i = 0; i < count; ++i)
                 {
                     if (m_children[i] == m_focusedChild)
                     {
-                        startIndex = static_cast<QC::isize>(i) - 1;
+                        index = i + (reverse ? -1 : 1);
                         break;
                     }
                 }
             }
 
-            for (QC::usize i = 0; i < m_children.size(); ++i)
+            for (QC::isize i = 0; i < count; ++i, index += reverse ? -1 : 1)
             {
-                QC::isize index = startIndex - static_cast<QC::isize>(i);
-                if (index < 0)
+                if (index < 0 || index >= count)
                 {
-                    index += static_cast<QC::isize>(m_children.size());
+                    if (!wrap)
+                        return false;
+                    index = reverse ? count - 1 : 0;
                 }
                 IControl *child = m_children[static_cast<QC::usize>(index)];
-                if (child->isEnabled() && child->isVisible())
+                if (!child->isEnabled() || !child->isVisible())
+                    continue;
+
+                if (auto *panel = child->asPanel())
                 {
-                    setFocusedChild(child);
-                    return;
+                    panel->setFocusedChild(nullptr);
+                    if (!panel->moveFocus(reverse, false))
+                        continue;
                 }
+                else if (!child->isTabStop())
+                {
+                    continue;
+                }
+
+                setFocusedChild(child);
+                return true;
             }
+            return false;
         }
 
         Point Container::windowToLocal(QC::i32 x, QC::i32 y) const

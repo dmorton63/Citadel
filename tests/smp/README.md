@@ -58,6 +58,25 @@ initialized, the driver-poll, event, and render loop runs as `desktop-runtime`,
 pinned to CPU 0 with a 64 KiB stack. This keeps mutable window state owned by
 one task while AP work remains isolated from the desktop.
 
+When testing `startx` from Terminal or Boot Diagnostics, confirm that both USB
+and PS/2 input still work after the desktop appears. The command queues the
+handoff; the terminal loop launches the desktop only after the input callback
+returns, allowing USB transfers to be rearmed and keyboard IRQs acknowledged.
+Dialogs focus their first input or button automatically. Tab and Shift+Tab
+cycle through enabled, visible inputs and buttons (including nested panels),
+and Enter or Space activates the focused button on release.
+
+For an unattended `startx` regression check without a persistent login volume:
+
+```sh
+python3 tools/smp_qemu_smoke.py --cpus 1 4 --startup-entry diagnostic --startx --no-ps2 --relmouse
+```
+
+Omit `--no-ps2 --relmouse` to cover the PS/2 keyboard path. The check requires
+desktop polling/timer progress, dispatches a mouse click, and runs the normal
+SMP commands through the desktop terminal to verify keyboard input. It also
+cancels the shutdown dialog using Tab/Enter and Shift+Tab/Space.
+
 To validate an existing capture without starting QEMU:
 
 ```sh

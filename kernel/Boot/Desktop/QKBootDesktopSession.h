@@ -27,6 +27,7 @@ namespace QK::Boot::Desktop
 
     void InitializeInput();
     void InitializeWindowSystem();
+    bool RequestStartDesktop();
     bool RequestStopDesktop();
     [[noreturn]] void InitializeDesktopAndRunLoop();
 }

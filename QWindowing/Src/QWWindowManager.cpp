@@ -851,6 +851,7 @@ namespace QW
         // Post blur event to old window
         if (oldFocus)
         {
+            oldFocus->root()->setFocused(false);
             postWindowEvent(QK::Event::Type::WindowBlur, oldFocus);
                 oldFocus->invalidate();
         }
@@ -858,6 +859,9 @@ namespace QW
         // Post focus event to new window
         if (window)
         {
+            if (!window->root()->focusedChild())
+                window->root()->focusNext();
+            window->root()->setFocused(true);
             postWindowEvent(QK::Event::Type::WindowFocus, window);
                 window->invalidate();
         }

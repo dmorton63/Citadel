@@ -234,7 +234,7 @@ namespace QW
             // Map internal state to style state
             if (!m_enabled)
                 args.state = ButtonPaintArgs::State::Disabled;
-            else if (m_pressed)
+            else if (m_pressed || m_keyboardPressed)
                 args.state = ButtonPaintArgs::State::Pressed;
             else if (m_hovered)
                 args.state = ButtonPaintArgs::State::Hovered;
@@ -446,6 +446,43 @@ namespace QW
             }
 
             return false;
+        }
+
+        bool Button::onKeyDown(QC::u8 scancode, QC::u8 keycode, char character, QK::Event::Modifiers mods)
+        {
+            (void)scancode;
+            if (!m_enabled || !m_visible || !m_focused ||
+                QK::Event::hasModifier(mods, QK::Event::Modifiers::Ctrl) ||
+                QK::Event::hasModifier(mods, QK::Event::Modifiers::Alt) ||
+                (character != '\n' && character != '\r' && character != ' '))
+                return false;
+
+            if (!m_keyboardPressed)
+            {
+                m_keyboardPressed = true;
+                m_activationKey = keycode;
+                invalidate();
+            }
+            return true;
+        }
+
+        bool Button::onKeyUp(QC::u8 scancode, QC::u8 keycode, QK::Event::Modifiers mods)
+        {
+            (void)scancode;
+            (void)mods;
+            if (!m_keyboardPressed || keycode != m_activationKey)
+                return false;
+
+            m_keyboardPressed = false;
+            invalidate();
+            if (m_enabled && m_visible && m_focused && m_clickHandler)
+                m_clickHandler(this, m_clickUserData);
+            return true;
+        }
+
+        void Button::onBlur()
+        {
+            m_keyboardPressed = false;
         }
 
     } // namespace Controls

@@ -24,6 +24,7 @@ namespace QW
             Button();
             Button(Window *window, const char *text, Rect bounds);
             virtual ~Button() = default;
+            bool isTabStop() const override { return true; }
 
             // Content
             const char *text() const { return m_text; }
@@ -82,6 +83,9 @@ namespace QW
             bool onMouseMove(int x, int y, int dx, int dy) override;
             bool onMouseDown(int x, int y, QK::Event::MouseButton button) override;
             bool onMouseUp(int x, int y, QK::Event::MouseButton button) override;
+            bool onKeyDown(QC::u8 scancode, QC::u8 keycode, char character, QK::Event::Modifiers mods) override;
+            bool onKeyUp(QC::u8 scancode, QC::u8 keycode, QK::Event::Modifiers mods) override;
+            void onBlur() override;
 
         private:
             Rect contentHitRect(const Rect &absBounds) const;
@@ -95,6 +99,8 @@ namespace QW
             float m_textScaleOverride = 0.0f;
             QC::u32 m_cornerRadius = 0;
             bool m_pressed = false;
+            bool m_keyboardPressed = false;
+            QC::u8 m_activationKey = 0;
             bool m_hovered = false;
             int m_pressX = 0;
             int m_pressY = 0;

@@ -1133,6 +1133,7 @@ namespace
     static QC::i32 g_primaryMouseX = 0;
     static QC::i32 g_primaryMouseY = 0;
     static QC::u8 g_primaryMouseButtons = 0;
+    static bool g_startDesktopRequested = false;
     static volatile bool g_stopDesktopRequested = false;
     static bool g_backspaceRepeatArmed = false;
     static QC::u64 g_backspaceRepeatNextMs = 0;
@@ -1542,6 +1543,15 @@ namespace
             QNet::Stack::instance().poll(QDrv::Timer::instance().milliseconds());
             QKDrv::Manager::instance().poll();
             QKDrv::PS2::Keyboard::instance().poll();
+            if (__atomic_exchange_n(&g_startDesktopRequested, false, __ATOMIC_ACQ_REL))
+            {
+                // Input callbacks must unwind before entering another driver/event loop.
+                HandOffConsoleOwnershipToDesktop();
+                QK::Console::setSafeFallbackEnabled(false);
+                QK::Debug::FramebufferText::SetEnabled(false);
+                QK::Boot::Desktop::InitializeWindowSystem();
+                QK::Boot::Desktop::InitializeDesktopAndRunLoop();
+            }
             asm volatile("hlt");
         }
     }
@@ -1880,6 +1890,13 @@ namespace QK::Boot::Desktop
     bool IsInputInitialized() { return g_State.InputInitialized; }
     bool IsWindowSystemInitialized() { return g_State.WindowSystemInitialized; }
     bool IsDesktopInitialized() { return g_State.DesktopInitialized; }
+
+    bool RequestStartDesktop()
+    {
+        if (!g_State.Prepared || !g_State.InputInitialized || g_State.DesktopInitialized)
+            return false;
+        return !__atomic_exchange_n(&g_startDesktopRequested, true, __ATOMIC_ACQ_REL);
+    }
 
     bool RequestStopDesktop()
     {

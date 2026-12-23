@@ -118,6 +118,7 @@ namespace QW
                 onFocus();
             else
                 onBlur();
+            invalidate();
         }
 
         // ----------------------------

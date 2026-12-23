@@ -684,6 +684,7 @@ def run_case(
     firmware: str = "bios",
     no_ps2: bool = False,
     keyboard_second_xhci: bool = False,
+    startx: bool = False,
 ) -> None:
     transcript_path = SHARED_DIR / transcript_filename(os.getpid(), cpus)
     serial_path = PROJECT_DIR / "build" / f"smp-qemu-{os.getpid()}-{cpus}.serial.log"
@@ -749,6 +750,19 @@ def run_case(
                     f"QEMU exited during startup with status {process.returncode}"
                 )
 
+            if startx:
+                found, _ = wait_for_serial_text(
+                    serial_path, "Entering console-only startup path", startup_delay
+                )
+                if not found:
+                    raise TimeoutError("terminal startup did not complete before startx")
+                client.type_command("startx")
+                found, _ = wait_for_serial_text(
+                    serial_path, "Desktop runtime: timer wait resumed", startup_delay
+                )
+                if not found:
+                    raise TimeoutError("desktop polling/timer did not resume after startx")
+
             if interactive_login:
                 if not sys.stdin.isatty():
                     raise RuntimeError(
@@ -767,12 +781,53 @@ def run_case(
             # owner unlock; typing earlier drops keystrokes.
             ready_marker = (
                 "Entering console-only startup path"
-                if startup_entry == "diagnostic"
+                if startup_entry == "diagnostic" and not startx
                 else "Entering main loop"
             )
             wait_for_serial_text(serial_path, ready_marker, startup_delay)
             time.sleep(1)
-            if startup_entry == "desktop":
+            if startx:
+                axis_type = "rel" if relative_mouse else "abs"
+                client.execute("input-send-event", {"events": [
+                    {"type": axis_type, "data": {"axis": "x", "value": 32 if relative_mouse else 20000}},
+                    {"type": axis_type, "data": {"axis": "y", "value": 16 if relative_mouse else 16000}},
+                ]})
+                time.sleep(0.2)
+                client.execute("input-send-event", {"events": [
+                    {"type": "btn", "data": {"down": True, "button": "left"}},
+                ]})
+                time.sleep(0.2)
+                client.execute("input-send-event", {"events": [
+                    {"type": "btn", "data": {"down": False, "button": "left"}},
+                ]})
+                found, _ = wait_for_serial_text(
+                    serial_path, "MouseButton dispatch handled=", 10
+                )
+                if not found:
+                    raise TimeoutError("desktop did not dispatch mouse input after startx")
+                for reverse, activation in ((False, "ret"), (True, "spc")):
+                    offset = serial_path.stat().st_size
+                    client.execute("send-key", {"keys": [
+                        {"type": "qcode", "data": "ctrl"},
+                        {"type": "qcode", "data": "q"},
+                    ], "hold-time": 50})
+                    found, _ = wait_for_serial_text(
+                        serial_path, "Shutdown requested", 10, offset
+                    )
+                    if not found:
+                        raise TimeoutError("shutdown dialog did not open")
+                    time.sleep(1)
+                    tab_keys = ([{"type": "qcode", "data": "shift"}] if reverse else [])
+                    tab_keys.append({"type": "qcode", "data": "tab"})
+                    client.execute("send-key", {"keys": tab_keys, "hold-time": 50})
+                    time.sleep(0.2)
+                    client.press_qcode(activation)
+                    found, _ = wait_for_serial_text(
+                        serial_path, "Shutdown request canceled", 10, offset
+                    )
+                    if not found:
+                        raise TimeoutError("dialog keyboard navigation/activation failed")
+            if startup_entry == "desktop" or startx:
                 # The desktop binds an unmodified T key to opening the terminal.
                 client.press("t")
                 time.sleep(2)
@@ -938,6 +993,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="with --no-ps2, attach the keyboard to a second xHCI controller",
     )
+    parser.add_argument(
+        "--startx",
+        action="store_true",
+        help="with --startup-entry diagnostic, launch via startx and verify desktop mouse/keyboard input",
+    )
     return parser.parse_args()
 
 
@@ -948,6 +1008,9 @@ def main() -> int:
         return 2
     if args.keyboard_second_xhci and not args.no_ps2:
         print("--keyboard-second-xhci requires --no-ps2", file=sys.stderr)
+        return 2
+    if args.startx and args.startup_entry != "diagnostic":
+        print("--startx requires --startup-entry diagnostic", file=sys.stderr)
         return 2
 
     try:
@@ -996,6 +1059,7 @@ def main() -> int:
                 args.firmware,
                 args.no_ps2,
                 args.keyboard_second_xhci,
+                args.startx,
             )
     except (FileNotFoundError, OSError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)

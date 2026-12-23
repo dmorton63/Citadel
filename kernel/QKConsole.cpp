@@ -1109,14 +1109,12 @@ namespace QK
                                             return;
                                         }
 
+                                        if (!QK::Boot::Desktop::RequestStartDesktop())
+                                        {
+                                            print("\r\nstartx: desktop unavailable or launch already pending\r\n");
+                                            return;
+                                        }
                                         print("\r\nstartx: launching desktop...\r\n");
-
-                                        // Hand off keyboard to the window/event system.
-                                        QK::Console::setInputEnabled(false);
-                                        QK::Debug::FramebufferText::SetEnabled(false);
-
-                                        QK::Boot::Desktop::InitializeWindowSystem();
-                                        QK::Boot::Desktop::InitializeDesktopAndRunLoop();
                                     },
                                     "Start desktop session (TERMINAL startup mode only)"});
                 addCommandInternal({"pwd", handlePwd, "Print current working directory"});

@@ -76,6 +76,7 @@ namespace QW
 
             virtual bool isFocused() const = 0;
             virtual void setFocused(bool focused) = 0;
+            virtual bool isTabStop() const { return false; }
 
             virtual ControlState state() const = 0;
 

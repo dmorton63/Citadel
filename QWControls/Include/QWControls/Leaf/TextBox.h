@@ -25,6 +25,7 @@ namespace QW
             TextBox();
             TextBox(Window *window, Rect bounds);
             virtual ~TextBox();
+            bool isTabStop() const override { return true; }
 
             // Properties
             const char *text() const { return m_text; }

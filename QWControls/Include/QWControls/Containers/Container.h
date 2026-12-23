@@ -51,6 +51,7 @@ namespace QW
 
             IControl *focusedChild() const { return m_focusedChild; }
             void setFocusedChild(IControl *child);
+            void setFocused(bool focused) override;
             void focusNext();
             void focusPrevious();
 
@@ -62,6 +63,9 @@ namespace QW
             IControl *m_focusedChild;
             IControl *m_hoveredChild;
             IControl *m_capturedChild;
+
+        private:
+            bool moveFocus(bool reverse, bool wrap);
         };
     }
 } // namespace QW

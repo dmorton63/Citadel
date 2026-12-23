@@ -127,3 +127,26 @@ target_include_directories(test_tpm_probe_policy PRIVATE
     QKernel/Include
 )
 add_test(NAME tpm_probe_policy COMMAND test_tpm_probe_policy)
+
+add_executable(test_ui_keyboard
+    tools/tests/test_ui_keyboard.cpp
+    QWControls/Src/Base/ControlBase.cpp
+    QWControls/Src/Containers/Container.cpp
+    QWControls/Src/Containers/Panel.cpp
+    QWControls/Src/Leaf/Button.cpp
+    QWControls/Src/Leaf/TextBox.cpp
+)
+target_include_directories(test_ui_keyboard PRIVATE
+    QCCore/Include
+    QCMath/Include
+    QUICommon/Include
+    QWInterfaces/Include
+    QWControls/Include
+    QWindowing/Include
+    QEvent/Include
+    QGraphics/Include
+    QGfx/Include
+    QDrivers/Include
+    QKMemory/Include
+)
+add_test(NAME ui_keyboard COMMAND test_ui_keyboard)
