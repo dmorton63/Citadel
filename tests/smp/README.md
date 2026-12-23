@@ -77,6 +77,15 @@ desktop polling/timer progress, dispatches a mouse click, and runs the normal
 SMP commands through the desktop terminal to verify keyboard input. It also
 cancels the shutdown dialog using Tab/Enter and Shift+Tab/Space.
 
+Real low/full-speed USB mice also require correctly encoded xHCI interrupt
+intervals and a nonzero Max ESIT Payload; QEMU does not reject all invalid
+endpoint contexts. `ctest --test-dir build -R '^xhci_hid$' --output-on-failure`
+checks those fields, including interval rounding and high-speed transactions.
+Add `--usb1-mouse` to the `--relmouse` startx regression command to test a
+full-speed mouse rather than QEMU's default high-speed USB mouse.
+Boot Diagnostics logs the selected interrupt endpoint's speed, USB interval,
+xHCI interval, packet size, and scheduling payload.
+
 To validate an existing capture without starting QEMU:
 
 ```sh

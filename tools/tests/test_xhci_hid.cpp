@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "../../kernel/Drivers/XHCI/xhci_hid.h"
+#include "../../kernel/Drivers/XHCI/xhci_context.h"
 
 using namespace QKDrv::XHCI;
 
@@ -21,6 +22,38 @@ static void addInterface(std::vector<QC::u8> &data, QC::u8 number, QC::u8 subcla
 
 int main()
 {
+    EndpointContext context{};
+    assert(configureInterruptEndpointContext(context, Speed::Low, 8, 10));
+    assert(context.interval == 6 && context.maxPacketSize == 8);
+    assert(context.maxESITPayloadLo == 8 && context.maxESITPayloadHi == 0);
+    for (QC::u16 interval = 1; interval <= 255; ++interval)
+    {
+        assert(configureInterruptEndpointContext(context, Speed::Full, 64, interval));
+        const QC::u32 periodMicroframes = 1u << context.interval;
+        assert(periodMicroframes <= interval * 8u);
+        assert(periodMicroframes * 2u > interval * 8u);
+        assert(context.interval >= 3 && context.interval <= 10);
+    }
+    assert(configureInterruptEndpointContext(context, Speed::High, 1024 | (2u << 11), 4));
+    assert(context.interval == 3 && context.maxBurstSize == 2 && context.maxESITPayloadLo == 3072);
+    assert(configureInterruptEndpointContext(context, Speed::Full, 8, 1));
+    assert(context.interval == 3 && context.maxBurstSize == 0 && context.maxESITPayloadLo == 8);
+    for (Speed speed : {Speed::High, Speed::Super, Speed::SuperPlus})
+    {
+        assert(configureInterruptEndpointContext(context, speed, 64, 1));
+        assert(context.interval == 0 && context.maxESITPayloadLo == 64);
+        assert(configureInterruptEndpointContext(context, speed, 64, 16));
+        assert(context.interval == 15);
+        assert(!configureInterruptEndpointContext(context, speed, 64, 17));
+    }
+    assert(!configureInterruptEndpointContext(context, Speed::Low, 16, 10));
+    assert(!configureInterruptEndpointContext(context, Speed::Full, 65, 10));
+    assert(!configureInterruptEndpointContext(context, Speed::Full, 8, 0));
+    assert(!configureInterruptEndpointContext(context, Speed::Full, 0, 10));
+    assert(!configureInterruptEndpointContext(context, Speed::Full, 8 | (1u << 11), 10));
+    assert(!configureInterruptEndpointContext(context, Speed::High, 1024 | (3u << 11), 1));
+    assert(!configureInterruptEndpointContext(context, Speed::High, 8 | (1u << 15), 1));
+
     std::vector<QC::u8> data = {9, 2, 9, 0, 5, 1, 0, 0x80, 50};
     addInterface(data, 0, 1, 1, 0x81, 65);
     for (QC::u8 i = 1; i < 5; ++i)
@@ -57,5 +90,5 @@ int main()
     data[9] = 0;
     assert(!selectHIDInterface(data.data(), data.size(), selected));
 
-    std::cout << "xHCI composite HID selection tests passed\n";
+    std::cout << "xHCI interrupt context and composite HID selection tests passed\n";
 }

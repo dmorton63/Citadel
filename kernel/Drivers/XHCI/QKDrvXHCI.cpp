@@ -2031,6 +2031,12 @@ namespace QKDrv
                 QC_LOG_ERROR("xHCI", "Cannot configure endpoint: command ring unavailable");
                 return false;
             }
+            DeviceInfo *dev = findDevice(slotId);
+            if (!dev)
+            {
+                QC_LOG_ERROR("xHCI", "Cannot configure endpoint: unknown slot %u", slotId);
+                return false;
+            }
             // Determine endpoint index (DCI)
             QC::u8 epNum = ep.bEndpointAddress & 0x0F;
             bool isIn = (ep.bEndpointAddress & 0x80) != 0;
@@ -2066,6 +2072,18 @@ namespace QKDrv
 
             epCtx->maxPacketSize = ep.wMaxPacketSize & 0x7FF;
             epCtx->interval = ep.bInterval;
+            if (epType == 3)
+            {
+                if (!configureInterruptEndpointContext(*epCtx, dev->speed, ep.wMaxPacketSize, ep.bInterval))
+                {
+                    QC_LOG_WARN("xHCI", "Invalid interrupt endpoint: slot=%u ep=%u speed=%u packet=%04x interval=%u",
+                                slotId, dci, static_cast<unsigned>(dev->speed), ep.wMaxPacketSize, ep.bInterval);
+                    return false;
+                }
+                QC_LOG_INFO("xHCI", "Interrupt endpoint: slot=%u ep=%u speed=%u bInterval=%u interval=%u packet=%u maxESIT=%u",
+                            slotId, dci, static_cast<unsigned>(dev->speed), ep.bInterval,
+                            epCtx->interval, epCtx->maxPacketSize, epCtx->maxESITPayloadLo);
+            }
             epCtx->errorCount = 3;
             epCtx->avgTRBLength = epCtx->maxPacketSize;
 
@@ -2089,25 +2107,18 @@ namespace QKDrv
                 QC_LOG_INFO("xHCI", "Endpoint %u configured for slot %u", dci, slotId);
 
                 // Store transfer ring info in device
-                for (QC::usize i = 0; i < m_deviceCount; ++i)
+                dev->endpointStates[dci].ring = ring;
+                dev->endpointStates[dci].ringPhys = ringPage.phys;
+                dev->endpointStates[dci].enqueue = 0;
+                dev->endpointStates[dci].cycle = true;
+                dev->transferRing = ring;
+                dev->transferRingPhys = ringPage.phys;
+                dev->transferEnqueue = 0;
+                dev->transferCycle = true;
+                if (epCtx->epType == static_cast<QC::u8>(EndpointType::InterruptIn))
                 {
-                    if (m_devices[i].slotId == slotId)
-                    {
-                        m_devices[i].endpointStates[dci].ring = ring;
-                        m_devices[i].endpointStates[dci].ringPhys = ringPage.phys;
-                        m_devices[i].endpointStates[dci].enqueue = 0;
-                        m_devices[i].endpointStates[dci].cycle = true;
-                        m_devices[i].transferRing = ring;
-                        m_devices[i].transferRingPhys = ringPage.phys;
-                        m_devices[i].transferEnqueue = 0;
-                        m_devices[i].transferCycle = true;
-                        if (epCtx->epType == static_cast<QC::u8>(EndpointType::InterruptIn))
-                        {
-                            m_devices[i].hidEndpoint = dci;
-                            m_devices[i].hidMaxPacket = epCtx->maxPacketSize;
-                        }
-                        break;
-                    }
+                    dev->hidEndpoint = dci;
+                    dev->hidMaxPacket = epCtx->maxPacketSize;
                 }
                 return true;
             }

@@ -460,6 +460,7 @@ def qemu_arguments(
     ovmf_vars: Path | None = None,
     no_ps2: bool = False,
     keyboard_second_xhci: bool = False,
+    usb1_mouse: bool = False,
 ) -> list[str]:
     command = [
         qemu,
@@ -530,7 +531,10 @@ def qemu_arguments(
         )
 
     if relative_mouse:
-        command.extend(["-device", "usb-mouse,bus=xhci.0"])
+        mouse = "usb-mouse,bus=xhci.0"
+        if usb1_mouse:
+            mouse += ",usb_version=1"
+        command.extend(["-device", mouse])
     else:
         command.extend(["-device", "usb-tablet,bus=xhci.0"])
 
@@ -685,6 +689,7 @@ def run_case(
     no_ps2: bool = False,
     keyboard_second_xhci: bool = False,
     startx: bool = False,
+    usb1_mouse: bool = False,
 ) -> None:
     transcript_path = SHARED_DIR / transcript_filename(os.getpid(), cpus)
     serial_path = PROJECT_DIR / "build" / f"smp-qemu-{os.getpid()}-{cpus}.serial.log"
@@ -724,6 +729,7 @@ def run_case(
                 ovmf_vars,
                 no_ps2,
                 keyboard_second_xhci,
+                usb1_mouse,
             )
             print(
                 f"Starting QEMU SMP case: {cpus} CPU(s), firmware={firmware}",
@@ -998,6 +1004,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="with --startup-entry diagnostic, launch via startx and verify desktop mouse/keyboard input",
     )
+    parser.add_argument(
+        "--usb1-mouse",
+        action="store_true",
+        help="with --relmouse, use a full-speed USB 1.x mouse instead of QEMU's high-speed default",
+    )
     return parser.parse_args()
 
 
@@ -1011,6 +1022,9 @@ def main() -> int:
         return 2
     if args.startx and args.startup_entry != "diagnostic":
         print("--startx requires --startup-entry diagnostic", file=sys.stderr)
+        return 2
+    if args.usb1_mouse and not args.relmouse:
+        print("--usb1-mouse requires --relmouse", file=sys.stderr)
         return 2
 
     try:
@@ -1060,6 +1074,7 @@ def main() -> int:
                 args.no_ps2,
                 args.keyboard_second_xhci,
                 args.startx,
+                args.usb1_mouse,
             )
     except (FileNotFoundError, OSError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)

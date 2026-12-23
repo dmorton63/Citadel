@@ -9,6 +9,15 @@ namespace QKDrv
 {
     namespace XHCI
     {
+        enum class Speed : QC::u8
+        {
+            Full = 1,
+            Low = 2,
+            High = 3,
+            Super = 4,
+            SuperPlus = 5
+        };
+
         struct SlotContext
         {
             QC::u32 routeString : 20;
@@ -63,5 +72,45 @@ namespace QKDrv
             QC::u8 alternateSetting;
             QC::u8 reserved2;
         } __attribute__((packed));
+
+        inline bool configureInterruptEndpointContext(EndpointContext &context, Speed speed,
+                                                       QC::u16 encodedPacketSize, QC::u8 interval)
+        {
+            const QC::u16 packetSize = encodedPacketSize & 0x7FFu;
+            const QC::u8 burst = (encodedPacketSize >> 11) & 3u;
+            if (interval == 0 || packetSize == 0 || (encodedPacketSize & 0xE000u) != 0)
+                return false;
+
+            QC::u8 encodedInterval = 0;
+            switch (speed)
+            {
+            case Speed::Low:
+            case Speed::Full:
+                if (burst != 0 || packetSize > (speed == Speed::Low ? 8 : 64))
+                    return false;
+                // USB 1.x intervals are in frames; xHCI uses log2(microframes).
+                encodedInterval = 3;
+                for (QC::u8 frames = interval; frames > 1; frames >>= 1)
+                    ++encodedInterval;
+                break;
+            case Speed::High:
+            case Speed::Super:
+            case Speed::SuperPlus:
+                if (interval > 16 || packetSize > 1024 || burst == 3 ||
+                    (speed != Speed::High && burst != 0))
+                    return false;
+                encodedInterval = interval - 1;
+                break;
+            default:
+                return false;
+            }
+
+            context.interval = encodedInterval;
+            context.maxPacketSize = packetSize;
+            context.maxBurstSize = burst;
+            context.maxESITPayloadHi = 0;
+            context.maxESITPayloadLo = packetSize * (burst + 1u);
+            return true;
+        }
     }
 } // namespace QKDrv

@@ -150,3 +150,7 @@ target_include_directories(test_ui_keyboard PRIVATE
     QKMemory/Include
 )
 add_test(NAME ui_keyboard COMMAND test_ui_keyboard)
+
+add_executable(test_xhci_hid tools/tests/test_xhci_hid.cpp)
+target_include_directories(test_xhci_hid PRIVATE QCCore/Include)
+add_test(NAME xhci_hid COMMAND test_xhci_hid)
