@@ -1,11 +1,11 @@
-# Citadel App Platform v0.1
+# Citadel App Platform v0.2
 
 ## 1. Purpose
 
-This document defines the minimum application platform contract required to run CiteLang programs as native Citadel applications using a custom executable format.
+This document defines the native application contract and CAP0 v0.2 package format. CAP0 wraps a standard ELF64 x86-64 PIE with Citadel manifest metadata; it does not replace ELF.
 
 Goals:
-- Stable app launch contract for custom Citadel binaries.
+- Stable container contract for ELF-based Citadel applications.
 - Stable syscall/API surface for file, process, UI, network, and time.
 - Clear separation between language runtime APIs and kernel-facing ABI.
 - Security model based on manifest capabilities.
@@ -17,79 +17,107 @@ Citadel defines three primary app artifacts:
 - Manifest: `app.manifest.json`
 - Optional symbol file: `.capsym`
 
-CAP0 v0.1 is a single unsigned image container with a sibling `app.manifest.json`.
-Signed packages, embedded resources, and import/export tables are reserved for a
-later format revision; v0.1 validation rejects signed images rather than treating
-an unverified signature as trusted.
+CAP0 v0.2 embeds the UTF-8 JSON manifest and ELF payload in one unsigned package.
+The manifest source file is used by the packer and is not required beside the
+package at runtime. Signatures, embedded resources, and package-level import/export
+tables are not implemented; the validator rejects signed packages.
 
-## 3. CAP Binary Layout (MVP)
+## 3. CAP0 v0.2 Binary Layout
 
 Byte order: little-endian. Pointer width: 64-bit. All offsets and sizes are
-unsigned. The fixed 96-byte header is:
+unsigned. The fixed 128-byte header is:
 
-| Offset | Size | Field | v0.1 rule |
+| Offset | Size | Field | v0.2 rule |
 |---:|---:|---|---|
 | 0 | 4 | Magic | ASCII `CAP0` |
-| 4 | 2 | Format version | `1` |
+| 4 | 2 | Format version | `2` |
 | 6 | 2 | ABI version | `1` |
-| 8 | 4 | Header size | `96` |
-| 12 | 4 | Flags | bit 0 PIE; bit 1 signed (rejected); bit 2 debug; other bits rejected |
-| 16 | 4 | Segment count | 2 through 16 |
-| 20 | 4 | Segment entry size | `48` |
-| 24 | 8 | Segment table offset | 8-byte aligned |
-| 32 | 8 | Entry RVA | Must lie inside `.text` |
-| 40 | 8 | Image size | Must equal the exact file length |
-| 48 | 8 | Signature offset | Must be zero |
-| 56 | 4 | Signature size | Must be zero |
-| 60 | 4 | Reserved | Must be zero |
-| 64 | 32 | Image digest | Digest described below |
+| 8 | 4 | Header size | `128` |
+| 12 | 4 | Flags | `0`; bit 0 means signed and is rejected; other bits are rejected |
+| 16 | 4 | Payload type | `1` (ELF64 little-endian x86-64) |
+| 20 | 8 | Manifest offset | `128` |
+| 28 | 8 | Manifest size | Non-zero; exact byte length |
+| 36 | 8 | Payload offset | `align_up(manifest_offset + manifest_size, 16)` |
+| 44 | 8 | Payload size | Exact ELF byte length; at least 64 |
+| 52 | 8 | Signature offset | `0` |
+| 60 | 4 | Signature size | `0` |
+| 64 | 4 | Reserved | `0` |
+| 68 | 32 | Package digest | Digest described below |
+| 100 | 28 | Reserved | All zero |
 
-Each 48-byte segment entry contains seven little-endian fields: `type:u32`,
-`flags:u32`, `fileOffset:u64`, `virtualAddress:u64`, `fileSize:u64`,
-`memorySize:u64`, and `alignment:u64`. Types are 1 `.text`, 2 `.rodata`,
-3 `.data`, 4 `.bss`, and 5 `.capmeta`. Exactly one `.text` and one `.capmeta`
-are required; each other type may appear at most once. Segments must have
-non-overlapping file and virtual ranges, power-of-two alignment no greater than
-2 MiB, and RVAs in the lower canonical user-address range. `.text` is read/execute,
-`.rodata` and `.capmeta` are read-only, and `.data` and `.bss` are read/write;
-writable-executable segments are invalid. `.bss` has no file payload. Other
-segments have non-empty payloads, and only `.data` may have a memory size larger
-than its file size.
+All fields are little-endian. The file ends exactly at
+`payload_offset + payload_size`. Bytes between the manifest end and payload
+offset are zero padding. No bytes may follow the ELF payload.
 
-The digest is SHA-256 over, in order: header bytes 0–63, the raw segment table,
-then one SHA-256 digest for each segment's file payload in table order. This
-binds all header fields and segment metadata without including the digest field
-itself. Padding bytes not referenced by the header or segments are ignored.
-This digest detects corruption; it does not authenticate the publisher.
+### Manifest
 
-CAP0 v0.1 defines no import, export, resource, relocation, or signature table.
-The PIE flag means that segment RVAs are base-relative and code is position
-independent; there are no relocation records in this version.
+The manifest is a UTF-8 JSON object with unique property names. Required fields:
 
-The host-side packer accepts prebuilt sections and emits this format:
+- `appId`, `version`, `entry`, and `minPlatformVersion`: non-empty strings.
+- `entry`: exactly `_citadel_app_entry`.
+- `permissions`: an array of non-empty strings.
+
+If present, the `signing` object must contain non-empty `algorithm` and `keyId`
+strings, but these values are informational only. They are not authenticated and
+do not make the package signed. Unknown manifest properties are allowed.
+Permission authorization is not part of package validation.
+
+### ELF payload
+
+The payload must be an ELF64, little-endian, current-version x86-64 `ET_DYN`
+image with a 64-byte ELF header, 56-byte program headers, and a non-empty,
+in-bounds program-header table. Extended program-header numbering is not
+supported, `e_flags` must be zero, it must contain at least one `PT_LOAD`, and
+it must not contain `PT_INTERP`.
+
+For each `PT_LOAD`, `p_filesz` must not exceed `p_memsz`; the file range and
+virtual range must be in bounds; virtual addresses must be below
+`0x0000800000000000`; flags may only contain `PF_R`, `PF_W`, and `PF_X`; and
+writable-executable segments are rejected. `p_align` may be 0 or 1, or a power
+of two no greater than 2 MiB; for alignments greater than 1, `p_offset` and
+`p_vaddr` must be congruent modulo `p_align`. The ELF entry point must lie in an
+executable `PT_LOAD`. Section headers are not required. This structural contract
+does not resolve relocations or dependencies and does not promise that the ELF
+can yet be launched.
+The ELF `e_entry` is the process entry point and must implement the
+`_citadel_app_entry(AppContext*)` ABI. The validator only verifies that `e_entry`
+is inside an executable load segment; it does not resolve ELF symbols or verify
+the entry function signature.
+
+### Integrity and signing
+
+The package digest is:
+
+`SHA256(header[0:68] || SHA256(manifest bytes) || SHA256(ELF payload bytes))`
+
+It binds all defined header fields except the digest itself, and binds both
+contents. Zero padding and reserved bytes are separately required to be zero.
+The digest detects accidental or malicious modification but does not authenticate
+the publisher. CAP0 v0.2 is unsigned-only: flags and signature fields must be
+zero. Secure mode must not treat a valid digest or manifest `signing` metadata as
+publisher authentication.
+
+The host-side packer accepts an ELF and manifest and emits this format:
 
 ```sh
 python3 tools/cap_pack.py \
-  --text build/app.text \
-  --metadata build/app.capmeta \
-  --rodata build/app.rodata \
-  --data build/app.data \
-  --bss-size 4096 \
+  --elf build/app.elf \
+  --manifest build/app.manifest.json \
   --output build/app.cap
 ```
 
-`.text` and `.capmeta` are required; `.rodata`, `.data`, and `.bss` are optional.
-The entry defaults to the first byte of `.text`; `--entry-offset` selects another
-byte within that section. The tool packages sections only; it does not compile,
-relocate, sign, or authenticate the application.
+The packer validates required manifest fields and supported ELF structure. It
+does not compile, relocate, sign, authenticate, or execute the application.
 
 ## 4. Loader Contract
 
-The current validation-only loader checks the CAP0 header, supported flags,
-segment-table bounds, segment kinds and permissions, range overlap, entry RVA,
-and image digest before any mapping is attempted. It rejects signed images
-because v0.1 does not define a signature format or trust policy. This validation
-does not authenticate packages and does not map or execute them.
+The validation-only kernel parser checks the CAP0 header and container layout,
+ELF identity/program-header bounds, load-segment constraints, entry point, and
+package digest before any mapping is attempted. It treats manifest contents as
+opaque bytes; manifest parsing and permission enforcement are separate pending
+work. It rejects signed images because v0.2 defines no signature format or trust
+policy. Validation does not authenticate packages and does not map or execute
+them.
 
 Later loader stages must map validated segments with correct page permissions,
 resolve imports, build process context, enforce manifest capabilities, and
@@ -159,13 +187,16 @@ Syscall return convention:
 
 Every app must declare permissions in `app.manifest.json`.
 
-Manifest core fields:
+Required manifest fields:
 - `appId`
 - `version`
 - `entry`
 - `minPlatformVersion`
 - `permissions`
-- `signing`
+
+Optional `signing` metadata is informational only and does not authenticate a
+package. Since CAP0 v0.2 accepts only unsigned packages, a future launcher must
+not grant signature-dependent trust or permissions based on this metadata.
 
 Permission examples:
 - `fs.read`
@@ -178,8 +209,9 @@ Permission examples:
 
 Policy rules:
 - Deny-by-default for undeclared permissions.
-- Loader grants runtime capability token from manifest + signature trust.
-- Runtime and kernel enforce token on each protected operation.
+- CAP0 v0.2 package validation does not grant capabilities; manifest
+  authorization and runtime capability tokens are pending.
+- A future runtime and kernel must enforce granted tokens on protected operations.
 
 Permission enforcement matrix:
 - `docs/CITADEL_PERMISSION_ENFORCEMENT_MATRIX_V0_1.md` defines required permission checks by syscall and validation checklist coverage.
@@ -240,9 +272,9 @@ Compiler pipeline for CiteLang target `citadel-x64`:
 1. Parse + type check `.cl`
 2. Lower to IR
 3. Generate object code
-4. Link against Citadel runtime import library
-5. Emit `.cap` + `app.manifest.json`
-6. Sign package (optional in dev, required in secure mode)
+4. Link an ELF64 x86-64 PIE that satisfies the CAP0 v0.2 payload contract
+5. Package the ELF with `app.manifest.json` using `tools/cap_pack.py`
+6. Signing is deferred; v0.2 packages are unsigned and must not be trusted by signature policy
 
 Suggested CLI shape:
 - `citlc build app.cl --target citadel-x64`
@@ -253,11 +285,11 @@ Suggested CLI shape:
 
 - Platform v0.1 ABI is frozen for patch releases.
 - New syscalls may be added in minor versions, never renumbered.
-- CAP header major change requires new magic or incompatible version bump.
+- Incompatible CAP format changes increment the format version.
 
 ## 13. MVP Implementation Order
 
-1. CAP0 v0.1 validation and section packaging (implemented); per-process address spaces and segment mapping remain pending.
+1. CAP0 v0.2 ELF-container validation and packaging (implemented); per-process address spaces and ELF mapping remain pending.
 2. Process start ABI and `AppContext` handoff.
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.
@@ -267,7 +299,7 @@ Suggested CLI shape:
 
 ## 14. Open Questions
 
-- Should `.cap` be a raw mapped image or a compressed signed container by default?
+- Which signature format and trust policy should be defined before signed packages are accepted?
 - Should UI be a separate permission from graphics surface access?
 - Should FFI require explicit per-symbol capability annotations?
 - Do we need a wasm-like sandbox target in parallel with native ABI?

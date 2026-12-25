@@ -16,7 +16,7 @@ For active planning, use `TODO_MAIN.md` and `TODO_INBOX.md`.
 
 Citadel native app executable artifacts use `.cap` (Citadel Application Package).
 
-Canonical source: `docs/CITADEL_APP_PLATFORM_V0_1.md`.
+Canonical source: `docs/CITADEL_APP_PLATFORM_V0_2.md`.
 Older brainstorm references to `.cpe` are historical and not current.
 
 Current highlights:

@@ -1,9 +1,9 @@
-#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "QKAppABI.h"
@@ -12,13 +12,19 @@
 
 namespace
 {
-    constexpr std::size_t kHeaderSize = 96;
-    constexpr std::size_t kSegmentEntrySize = 48;
-    constexpr std::size_t kSegmentTableOffset = kHeaderSize;
-    constexpr std::size_t kTextOffset = kSegmentTableOffset + 2 * kSegmentEntrySize;
-    constexpr std::size_t kMetadataOffset = kTextOffset + 8;
-    constexpr std::size_t kImageSize = kMetadataOffset + 8;
-    using TestImage = std::array<QC::u8, kImageSize>;
+    constexpr std::size_t kHeaderSize = 128;
+    constexpr std::size_t kElfHeaderSize = 64;
+    constexpr std::size_t kElfProgramHeaderSize = 56;
+    constexpr std::size_t kElfSize = kElfHeaderSize + kElfProgramHeaderSize + 1;
+    constexpr std::size_t kManifestOffset = kHeaderSize;
+    constexpr char kManifest[] =
+        "{\"appId\":\"test.hello\",\"version\":\"1.0.0\","
+        "\"entry\":\"_citadel_app_entry\",\"minPlatformVersion\":\"0.1\","
+        "\"permissions\":[]}";
+    constexpr std::size_t kManifestSize = sizeof(kManifest) - 1;
+    constexpr std::size_t kPayloadOffset =
+        (kManifestOffset + kManifestSize + 15) & ~static_cast<std::size_t>(15);
+    constexpr std::size_t kImageSize = kPayloadOffset + kElfSize;
 
     void writeU16(QC::u8* out, QC::u16 value)
     {
@@ -38,60 +44,71 @@ namespace
             out[i] = static_cast<QC::u8>(value >> (i * 8));
     }
 
-    void writeSegment(QC::u8* out, QK::Cap::SegmentType type, QC::u32 flags,
-                      QC::u64 fileOffset, QC::u64 virtualAddress,
-                      QC::u64 fileSize, QC::u64 memorySize, QC::u64 alignment)
+    std::vector<QC::u8> makeElf()
     {
-        writeU32(out, static_cast<QC::u32>(type));
-        writeU32(out + 4, flags);
-        writeU64(out + 8, fileOffset);
-        writeU64(out + 16, virtualAddress);
-        writeU64(out + 24, fileSize);
-        writeU64(out + 32, memorySize);
-        writeU64(out + 40, alignment);
+        std::vector<QC::u8> elf(kElfSize, 0);
+        elf[0] = 0x7F;
+        elf[1] = 'E';
+        elf[2] = 'L';
+        elf[3] = 'F';
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        writeU16(elf.data() + 16, 3);
+        writeU16(elf.data() + 18, 62);
+        writeU32(elf.data() + 20, 1);
+        writeU64(elf.data() + 24, kElfHeaderSize + kElfProgramHeaderSize);
+        writeU64(elf.data() + 32, kElfHeaderSize);
+        writeU16(elf.data() + 52, kElfHeaderSize);
+        writeU16(elf.data() + 54, kElfProgramHeaderSize);
+        writeU16(elf.data() + 56, 1);
+
+        QC::u8* programHeader = elf.data() + kElfHeaderSize;
+        writeU32(programHeader, 1);
+        writeU32(programHeader + 4, 5);
+        writeU64(programHeader + 8, 0);
+        writeU64(programHeader + 16, 0);
+        writeU64(programHeader + 24, 0);
+        writeU64(programHeader + 32, kElfSize);
+        writeU64(programHeader + 40, kElfSize);
+        writeU64(programHeader + 48, 4096);
+        elf[kElfSize - 1] = 0xC3;
+        return elf;
     }
 
-    void sealTestImage(TestImage& image)
+    void sealTestPackage(std::vector<QC::u8>& package)
     {
-        QC::u8 material[64 + 2 * kSegmentEntrySize + 2 * 32] = {};
-        std::memcpy(material, image.data(), 64);
-        std::memcpy(material + 64, image.data() + kSegmentTableOffset,
-                    2 * kSegmentEntrySize);
-
-        QC::u8 digest[32];
-        QC::Sha256(image.data() + kTextOffset, 8, digest);
-        std::memcpy(material + 64 + 2 * kSegmentEntrySize, digest, sizeof(digest));
-        QC::Sha256(image.data() + kMetadataOffset, 8, digest);
-        std::memcpy(material + 64 + 2 * kSegmentEntrySize + 32, digest, sizeof(digest));
-        QC::Sha256(material, sizeof(material), image.data() + 64);
+        QC::u8 manifestDigest[32];
+        QC::u8 payloadDigest[32];
+        QC::u8 material[68 + 32 + 32] = {};
+        QC::Sha256(package.data() + kManifestOffset, kManifestSize, manifestDigest);
+        QC::Sha256(package.data() + kPayloadOffset, kElfSize, payloadDigest);
+        std::memcpy(material, package.data(), 68);
+        std::memcpy(material + 68, manifestDigest, sizeof(manifestDigest));
+        std::memcpy(material + 100, payloadDigest, sizeof(payloadDigest));
+        QC::Sha256(material, sizeof(material), package.data() + 68);
     }
 
-    TestImage makeValidImage()
+    std::vector<QC::u8> makeValidPackage()
     {
-        TestImage image = {};
-        image[0] = 'C';
-        image[1] = 'A';
-        image[2] = 'P';
-        image[3] = '0';
-        writeU16(image.data() + 4, 1);
-        writeU16(image.data() + 6, 1);
-        writeU32(image.data() + 8, kHeaderSize);
-        writeU32(image.data() + 12, 1); // PIE
-        writeU32(image.data() + 16, 2);
-        writeU32(image.data() + 20, kSegmentEntrySize);
-        writeU64(image.data() + 24, kSegmentTableOffset);
-        writeU64(image.data() + 32, 0x1000);
-        writeU64(image.data() + 40, kImageSize);
-        writeSegment(image.data() + kSegmentTableOffset,
-                     QK::Cap::SegmentType::Text, QK::Cap::SegmentRead | QK::Cap::SegmentExecute,
-                     kTextOffset, 0x1000, 8, 8, 8);
-        writeSegment(image.data() + kSegmentTableOffset + kSegmentEntrySize,
-                     QK::Cap::SegmentType::Metadata, QK::Cap::SegmentRead,
-                     kMetadataOffset, 0x2000, 8, 8, 8);
-        image[kTextOffset] = 0x90;
-        image[kMetadataOffset] = 0x01;
-        sealTestImage(image);
-        return image;
+        std::vector<QC::u8> package(kImageSize, 0);
+        package[0] = 'C';
+        package[1] = 'A';
+        package[2] = 'P';
+        package[3] = '0';
+        writeU16(package.data() + 4, 2);
+        writeU16(package.data() + 6, 1);
+        writeU32(package.data() + 8, kHeaderSize);
+        writeU32(package.data() + 16, 1);
+        writeU64(package.data() + 20, kManifestOffset);
+        writeU64(package.data() + 28, kManifestSize);
+        writeU64(package.data() + 36, kPayloadOffset);
+        writeU64(package.data() + 44, kElfSize);
+        std::memcpy(package.data() + kManifestOffset, kManifest, kManifestSize);
+        const std::vector<QC::u8> elf = makeElf();
+        std::memcpy(package.data() + kPayloadOffset, elf.data(), elf.size());
+        sealTestPackage(package);
+        return package;
     }
 }
 
@@ -102,13 +119,13 @@ int main(int argc, char** argv)
         std::ifstream input(argv[2], std::ios::binary | std::ios::ate);
         if (!input)
         {
-            std::cerr << "could not open CAP image\n";
+            std::cerr << "could not open CAP package\n";
             return 2;
         }
         const std::streamoff length = input.tellg();
         if (length <= 0)
         {
-            std::cerr << "CAP image is empty or unreadable\n";
+            std::cerr << "CAP package is empty or unreadable\n";
             return 2;
         }
         std::vector<QC::u8> bytes(static_cast<std::size_t>(length));
@@ -116,10 +133,10 @@ int main(int argc, char** argv)
         input.read(reinterpret_cast<char*>(bytes.data()), length);
         if (!input)
         {
-            std::cerr << "could not read CAP image\n";
+            std::cerr << "could not read CAP package\n";
             return 2;
         }
-        QK::Cap::Image parsed;
+        QK::Cap::Package parsed;
         const QK::Cap::ValidationError error =
             QK::Cap::validate(bytes.data(), bytes.size(), parsed);
         if (error != QK::Cap::ValidationError::None)
@@ -133,63 +150,79 @@ int main(int argc, char** argv)
 
     if (argc != 1)
     {
-        std::cerr << "usage: test_cap_loader [--validate image.cap]\n";
+        std::cerr << "usage: test_cap_loader [--validate package.cap]\n";
         return 2;
     }
 
-    using QK::Cap::Image;
+    using QK::Cap::Package;
     using QK::Cap::ValidationError;
 
     static_assert(sizeof(QK::App::EntryPoint) == sizeof(void*));
     static_assert(sizeof(QK::App::AppContext) == 72);
 
-    Image parsed;
-    TestImage image = makeValidImage();
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::None);
-    assert(parsed.formatVersion == 1);
+    Package parsed;
+    std::vector<QC::u8> package = makeValidPackage();
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::None);
+    assert(parsed.formatVersion == 2);
     assert(parsed.abiVersion == 1);
-    assert(parsed.entryRva == 0x1000);
-    assert(parsed.segmentCount == 2);
-    assert(parsed.segments[0].type == QK::Cap::SegmentType::Text);
+    assert(parsed.payloadType == 1);
+    assert(parsed.manifestOffset == kManifestOffset);
+    assert(parsed.manifestSize == kManifestSize);
+    assert(parsed.payloadOffset == kPayloadOffset);
+    assert(parsed.payloadSize == kElfSize);
+    assert(parsed.elfEntry == kElfHeaderSize + kElfProgramHeaderSize);
 
-    image = makeValidImage();
-    image[kTextOffset] ^= 1;
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::BadDigest);
+    package = makeValidPackage();
+    package[kPayloadOffset + kElfSize - 1] ^= 1;
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::BadDigest);
 
-    image = makeValidImage();
-    assert(QK::Cap::validate(image.data(), image.size() - 1, parsed) == ValidationError::InvalidHeader);
+    package = makeValidPackage();
+    package.push_back(0);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidPayload);
 
-    image = makeValidImage();
-    writeU64(image.data() + kSegmentTableOffset + kSegmentEntrySize + 16, 0x1000);
-    sealTestImage(image);
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::OverlappingSegments);
-    assert(parsed.segmentCount == 0);
+    package = makeValidPackage();
+    writeU64(package.data() + kPayloadOffset + 24, 0x10000);
+    sealTestPackage(package);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidEntryPoint);
 
-    image = makeValidImage();
-    writeU64(image.data() + 32, 0x3000);
-    sealTestImage(image);
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::InvalidEntryPoint);
+    package = makeValidPackage();
+    writeU32(package.data() + kPayloadOffset + kElfHeaderSize + 4, 7);
+    sealTestPackage(package);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidProgramHeader);
 
-    image = makeValidImage();
-    writeU32(image.data() + kSegmentTableOffset + 4,
-             QK::Cap::SegmentRead | QK::Cap::SegmentWrite | QK::Cap::SegmentExecute);
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::InvalidSegment);
+    package = makeValidPackage();
+    writeU16(package.data() + kPayloadOffset + 18, 3);
+    sealTestPackage(package);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidElf);
 
-    image = makeValidImage();
-    writeU64(image.data() + kSegmentTableOffset + 8, image.size());
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::InvalidSegment);
+    package = makeValidPackage();
+    writeU32(package.data() + kPayloadOffset + kElfHeaderSize, 3);
+    sealTestPackage(package);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidProgramHeader);
 
-    image = makeValidImage();
-    writeU64(image.data() + kSegmentTableOffset + 16, 0xFFFFFFFFFFFFF000ull);
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::InvalidSegment);
+    package = makeValidPackage();
+    writeU64(package.data() + kPayloadOffset + 32, 0xFFFFFFFFFFFFFFF0ull);
+    sealTestPackage(package);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidElf);
 
-    image = makeValidImage();
-    writeU32(image.data() + 12, 1u << 1);
-    assert(QK::Cap::validate(image.data(), image.size(), parsed) == ValidationError::UnsupportedSignature);
+    package = makeValidPackage();
+    package[kManifestOffset + kManifestSize] = 1;
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidHeader);
 
-    assert(QK::Cap::validate(nullptr, image.size(), parsed) == ValidationError::InvalidArgument);
-    assert(QK::Cap::validate(image.data(), kHeaderSize - 1, parsed) == ValidationError::Truncated);
+    package = makeValidPackage();
+    writeU32(package.data() + 12, 1);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::UnsupportedSignature);
 
-    std::cout << "CAP loader validation tests passed" << std::endl;
+    package = makeValidPackage();
+    writeU32(package.data() + 64, 1);
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidHeader);
+
+    package = makeValidPackage();
+    assert(QK::Cap::validate(package.data(), package.size() - 1, parsed) == ValidationError::InvalidPayload);
+    assert(parsed.imageSize == 0);
+    assert(QK::Cap::validate(nullptr, package.size(), parsed) == ValidationError::InvalidArgument);
+    assert(QK::Cap::validate(package.data(), kHeaderSize - 1, parsed) == ValidationError::Truncated);
+
+    std::cout << "CAP0 v0.2 package validation tests passed" << std::endl;
     return 0;
 }

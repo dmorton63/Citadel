@@ -660,7 +660,7 @@ To keep implementation work separate from narrative design notes, use these file
 
 Citadel applications are not Windows `.exe` binaries; they target the Citadel-native platform contract.
 
-- `docs/CITADEL_APP_PLATFORM_V0_1.md` - executable format (`.cap`), loader behavior, ABI, syscall families, manifest permissions, FFI constraints, and toolchain contract.
+- `docs/CITADEL_APP_PLATFORM_V0_2.md` - ELF-container format (`.cap`), loader behavior, ABI, syscall families, manifest permissions, FFI constraints, and toolchain contract.
 - `docs/CITADEL_SYSCALL_ABI_V0_1.md` - concrete syscall IDs, signatures, permissions, and error code contracts for kernel/runtime integration.
 - `docs/CITADEL_SYSCALL_ABI_V0_1.json` - machine-readable syscall registry for code generation and test synchronization.
 - `docs/CITADEL_REGISTRY_V0_1.md` - DB-backed registry service model, ACL/permission policy, migration plan, and SecureStore boundary.
@@ -672,7 +672,7 @@ This document is the canonical source for OS hooks and runtime integration requi
 
 ## **18. Platform Bring-Up Roadmap Addendum**
 
-- CAP0 v0.1 structural validation and section packaging are implemented in `QKernel/Include/QKCapLoader.h` and `tools/cap_pack.py`; `QKernel/Include/QKAppABI.h` defines the app entry context layout. Segment mapping and process launch remain pending.
+- CAP0 v0.2 container/ELF structural validation and packaging are implemented in `QKernel/Include/QKCapLoader.h` and `tools/cap_pack.py`; `QKernel/Include/QKAppABI.h` defines the app entry context layout. Manifest consumption, ELF mapping, and process launch remain pending.
 - Implement per-process user address spaces (integrate VMM with active kernel mappings and enforce user page permissions) before mapping CAP segments.
 - Implement syscall families (FileSystem + Time first).
 - Implement syscall dispatcher and wrappers from `docs/CITADEL_SYSCALL_ABI_V0_1.md`.

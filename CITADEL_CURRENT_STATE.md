@@ -225,8 +225,8 @@ Status labels used below:
 - Desktop signature gate: **Working** (`DESKTOP.CML` signature verification and PCR 7 measurement remain part of boot; the desktop layout itself is no longer loaded from JSON/CUI-ML/QCQL documents)
 
 ### Native App Platform
-- CAP0 v0.1 structural validation: **Partial** (`QK::Cap::validate` checks header/version, segment table, permissions, overlap, entry RVA, and SHA-256 digest; mapping, execution, and publisher authentication are not implemented)
-- CAP0 v0.1 packaging: **Partial** (`tools/cap_pack.py` emits deterministic images from prebuilt sections; compilation, relocation, signing, and launch are not implemented)
+- CAP0 v0.2 structural validation: **Partial** (`QK::Cap::validate` checks the container, ELF64 x86-64 PIE structure, load segments, entry point, and package digest; manifest consumption, mapping, execution, and publisher authentication are not implemented)
+- CAP0 v0.2 packaging: **Partial** (`tools/cap_pack.py` embeds a validated manifest and ELF payload; compilation, relocation, signing, and launch are not implemented)
 - App entry ABI: **Design/Stub** (`QK::App::AppContext` defines the x86-64 v0.1 field layout and entry function type; no launcher populates it yet)
 - Syscall dispatcher: **Design/Stub** (ABI declarations exist; syscall dispatch currently returns `NotImplemented`)
 

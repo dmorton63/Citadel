@@ -4,22 +4,6 @@
 
 namespace QK::Cap
 {
-    enum class SegmentType : QC::u32
-    {
-        Text = 1,
-        ReadOnly = 2,
-        Data = 3,
-        Bss = 4,
-        Metadata = 5,
-    };
-
-    enum SegmentFlags : QC::u32
-    {
-        SegmentRead = 1u << 0,
-        SegmentWrite = 1u << 1,
-        SegmentExecute = 1u << 2,
-    };
-
     enum class ValidationError : QC::u8
     {
         None,
@@ -30,36 +14,29 @@ namespace QK::Cap
         UnsupportedFlags,
         UnsupportedSignature,
         InvalidHeader,
-        InvalidSegmentTable,
-        InvalidSegment,
-        OverlappingSegments,
+        InvalidManifest,
+        InvalidPayload,
+        InvalidElf,
+        InvalidProgramHeader,
         InvalidEntryPoint,
         BadDigest,
     };
 
-    struct Segment
+    struct Package
     {
-        SegmentType type = SegmentType::Text;
-        QC::u32 flags = 0;
-        QC::u64 fileOffset = 0;
-        QC::u64 virtualAddress = 0;
-        QC::u64 fileSize = 0;
-        QC::u64 memorySize = 0;
-        QC::u64 alignment = 0;
-    };
-
-    struct Image
-    {
-        static constexpr QC::u32 MaxSegments = 16;
-
         QC::u16 formatVersion = 0;
         QC::u16 abiVersion = 0;
         QC::u32 flags = 0;
-        QC::u32 segmentCount = 0;
-        QC::u64 entryRva = 0;
+        QC::u32 payloadType = 0;
+        QC::u64 manifestOffset = 0;
+        QC::u64 manifestSize = 0;
+        QC::u64 payloadOffset = 0;
+        QC::u64 payloadSize = 0;
+        QC::u64 signatureOffset = 0;
+        QC::u32 signatureSize = 0;
         QC::u64 imageSize = 0;
-        Segment segments[MaxSegments] = {};
+        QC::u64 elfEntry = 0;
     };
 
-    ValidationError validate(const QC::u8* bytes, QC::usize size, Image& outImage);
+    ValidationError validate(const QC::u8* bytes, QC::usize size, Package& outPackage);
 }

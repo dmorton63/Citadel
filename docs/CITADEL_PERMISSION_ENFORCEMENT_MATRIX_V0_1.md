@@ -5,7 +5,7 @@
 This matrix defines permission checks that must be enforced by loader, runtime wrappers, and kernel syscall handlers.
 
 Normative inputs:
-- docs/CITADEL_APP_PLATFORM_V0_1.md
+- docs/CITADEL_APP_PLATFORM_V0_2.md
 - docs/CITADEL_SYSCALL_ABI_V0_1.md
 
 ## 2. Enforcement Points

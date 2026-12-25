@@ -6,20 +6,21 @@ namespace QK::Cap
 {
     namespace
     {
-        constexpr QC::u64 kHeaderSize = 96;
-        constexpr QC::u64 kDigestOffset = 64;
-        constexpr QC::u64 kSegmentSize = 48;
+        constexpr QC::u64 kHeaderSize = 128;
+        constexpr QC::u64 kDigestOffset = 68;
+        constexpr QC::u64 kDigestMaterialSize = kDigestOffset + 64;
+        constexpr QC::u64 kElfHeaderSize = 64;
+        constexpr QC::u64 kElfProgramHeaderSize = 56;
         constexpr QC::u64 kMaxAlignment = 2 * 1024 * 1024;
-        constexpr QC::u64 kMaxUserRva = 0x0000800000000000ull;
-
-        constexpr QC::u32 kFlagPie = 1u << 0;
-        constexpr QC::u32 kFlagSigned = 1u << 1;
-        constexpr QC::u32 kFlagDebug = 1u << 2;
-        constexpr QC::u32 kKnownFlags = kFlagPie | kFlagSigned | kFlagDebug;
-
-        constexpr QC::u32 kRead = SegmentRead;
-        constexpr QC::u32 kWrite = SegmentWrite;
-        constexpr QC::u32 kExecute = SegmentExecute;
+        constexpr QC::u64 kMaxUserAddress = 0x0000800000000000ull;
+        constexpr QC::u32 kPayloadElf64X86_64 = 1;
+        constexpr QC::u32 kFlagSigned = 1u << 0;
+        constexpr QC::u32 kPtLoad = 1;
+        constexpr QC::u32 kPtInterp = 3;
+        constexpr QC::u32 kPfExecute = 1u << 0;
+        constexpr QC::u32 kPfWrite = 1u << 1;
+        constexpr QC::u32 kPfRead = 1u << 2;
+        constexpr QC::u32 kKnownProgramFlags = kPfRead | kPfWrite | kPfExecute;
 
         QC::u16 readU16(const QC::u8* bytes)
         {
@@ -46,103 +47,127 @@ namespace QK::Cap
             return offset <= total && length <= total - offset;
         }
 
-        bool rangesOverlap(QC::u64 firstOffset, QC::u64 firstSize,
-                           QC::u64 secondOffset, QC::u64 secondSize)
-        {
-            return firstSize != 0 && secondSize != 0 &&
-                   firstOffset < secondOffset + secondSize &&
-                   secondOffset < firstOffset + firstSize;
-        }
-
         bool isPowerOfTwo(QC::u64 value)
         {
             return value != 0 && (value & (value - 1)) == 0;
         }
 
-        void clearImage(Image& image)
+        void clearPackage(Package& package)
         {
-            image.formatVersion = 0;
-            image.abiVersion = 0;
-            image.flags = 0;
-            image.segmentCount = 0;
-            image.entryRva = 0;
-            image.imageSize = 0;
-            for (QC::u32 i = 0; i < Image::MaxSegments; ++i)
-            {
-                image.segments[i].type = SegmentType::Text;
-                image.segments[i].flags = 0;
-                image.segments[i].fileOffset = 0;
-                image.segments[i].virtualAddress = 0;
-                image.segments[i].fileSize = 0;
-                image.segments[i].memorySize = 0;
-                image.segments[i].alignment = 0;
-            }
+            package.formatVersion = 0;
+            package.abiVersion = 0;
+            package.flags = 0;
+            package.payloadType = 0;
+            package.manifestOffset = 0;
+            package.manifestSize = 0;
+            package.payloadOffset = 0;
+            package.payloadSize = 0;
+            package.signatureOffset = 0;
+            package.signatureSize = 0;
+            package.imageSize = 0;
+            package.elfEntry = 0;
         }
 
-        bool expectedPermissions(const Segment& segment)
+        ValidationError validateElf(const QC::u8* bytes, QC::u64 size, QC::u64& outEntry)
         {
-            switch (segment.type)
+            if (size < kElfHeaderSize)
+                return ValidationError::InvalidElf;
+            if (bytes[0] != 0x7F || bytes[1] != 'E' ||
+                bytes[2] != 'L' || bytes[3] != 'F' ||
+                bytes[4] != 2 || bytes[5] != 1 || bytes[6] != 1)
+                return ValidationError::InvalidElf;
+
+            const QC::u16 type = readU16(bytes + 16);
+            const QC::u16 machine = readU16(bytes + 18);
+            const QC::u32 version = readU32(bytes + 20);
+            const QC::u64 entry = readU64(bytes + 24);
+            const QC::u64 programHeaderOffset = readU64(bytes + 32);
+            const QC::u32 elfFlags = readU32(bytes + 48);
+            const QC::u16 headerSize = readU16(bytes + 52);
+            const QC::u16 programHeaderSize = readU16(bytes + 54);
+            const QC::u16 programHeaderCount = readU16(bytes + 56);
+
+            if (type != 3 || machine != 62 || version != 1 || elfFlags != 0 ||
+                headerSize != kElfHeaderSize ||
+                programHeaderSize != kElfProgramHeaderSize ||
+                programHeaderCount == 0 || programHeaderCount == 0xFFFF ||
+                programHeaderOffset < kElfHeaderSize)
+                return ValidationError::InvalidElf;
+
+            const QC::u64 tableSize =
+                static_cast<QC::u64>(programHeaderCount) * kElfProgramHeaderSize;
+            if (!rangeWithin(programHeaderOffset, tableSize, size))
+                return ValidationError::InvalidElf;
+
+            bool foundLoadSegment = false;
+            bool entryInExecutableSegment = false;
+            for (QC::u32 i = 0; i < programHeaderCount; ++i)
             {
-            case SegmentType::Text:
-                return segment.flags == (kRead | kExecute) &&
-                       segment.fileSize != 0 &&
-                       segment.fileSize == segment.memorySize;
-            case SegmentType::ReadOnly:
-            case SegmentType::Metadata:
-                return segment.flags == kRead &&
-                       segment.fileSize != 0 &&
-                       segment.fileSize == segment.memorySize;
-            case SegmentType::Data:
-                return segment.flags == (kRead | kWrite) &&
-                       segment.fileSize != 0 &&
-                       segment.fileSize <= segment.memorySize;
-            case SegmentType::Bss:
-                return segment.flags == (kRead | kWrite) &&
-                       segment.fileSize == 0;
+                const QC::u8* header =
+                    bytes + programHeaderOffset + i * kElfProgramHeaderSize;
+                const QC::u32 segmentType = readU32(header);
+                if (segmentType == kPtInterp)
+                    return ValidationError::InvalidProgramHeader;
+                if (segmentType != kPtLoad)
+                    continue;
+
+                const QC::u32 flags = readU32(header + 4);
+                const QC::u64 fileOffset = readU64(header + 8);
+                const QC::u64 virtualAddress = readU64(header + 16);
+                const QC::u64 fileSize = readU64(header + 32);
+                const QC::u64 memorySize = readU64(header + 40);
+                const QC::u64 alignment = readU64(header + 48);
+
+                if ((flags & ~kKnownProgramFlags) != 0 ||
+                    ((flags & (kPfWrite | kPfExecute)) == (kPfWrite | kPfExecute)) ||
+                    fileSize > memorySize ||
+                    !rangeWithin(fileOffset, fileSize, size) ||
+                    virtualAddress >= kMaxUserAddress ||
+                    memorySize > kMaxUserAddress - virtualAddress ||
+                    (alignment > 1 &&
+                     (!isPowerOfTwo(alignment) || alignment > kMaxAlignment ||
+                      (fileOffset & (alignment - 1)) !=
+                          (virtualAddress & (alignment - 1)))))
+                    return ValidationError::InvalidProgramHeader;
+
+                foundLoadSegment = true;
+                if ((flags & kPfExecute) != 0 &&
+                    entry >= virtualAddress &&
+                    entry - virtualAddress < memorySize)
+                    entryInExecutableSegment = true;
             }
-            return false;
+
+            if (!foundLoadSegment)
+                return ValidationError::InvalidProgramHeader;
+            if (!entryInExecutableSegment)
+                return ValidationError::InvalidEntryPoint;
+
+            outEntry = entry;
+            return ValidationError::None;
         }
 
-        void computeImageDigest(const QC::u8* bytes,
-                                QC::u64 segmentTableOffset,
-                                QC::u32 segmentCount,
-                                const Segment* segments,
-                                QC::u8 outDigest[32])
+        void computePackageDigest(const QC::u8* bytes, const Package& package,
+                                  QC::u8 outDigest[32])
         {
-            constexpr QC::usize kDigestBufferSize =
-                static_cast<QC::usize>(kDigestOffset) +
-                Image::MaxSegments * static_cast<QC::usize>(kSegmentSize + 32);
-            QC::u8 material[kDigestBufferSize] = {};
-            QC::usize used = 0;
+            QC::u8 manifestDigest[32];
+            QC::u8 payloadDigest[32];
+            QC::u8 material[kDigestMaterialSize];
+            QC::Sha256(bytes + package.manifestOffset,
+                       static_cast<QC::usize>(package.manifestSize), manifestDigest);
+            QC::Sha256(bytes + package.payloadOffset,
+                       static_cast<QC::usize>(package.payloadSize), payloadDigest);
 
             for (QC::usize i = 0; i < kDigestOffset; ++i)
-                material[used++] = bytes[i];
-
-            const QC::usize tableBytes =
-                static_cast<QC::usize>(segmentCount * kSegmentSize);
-            for (QC::usize i = 0; i < tableBytes; ++i)
-                material[used++] = bytes[segmentTableOffset + i];
-
-            for (QC::u32 i = 0; i < segmentCount; ++i)
-            {
-                QC::u8 segmentDigest[32];
-                const QC::u8* payload = segments[i].fileSize == 0
-                    ? nullptr
-                    : bytes + segments[i].fileOffset;
-                QC::Sha256(payload,
-                           static_cast<QC::usize>(segments[i].fileSize),
-                           segmentDigest);
-                for (QC::usize j = 0; j < sizeof(segmentDigest); ++j)
-                    material[used++] = segmentDigest[j];
-            }
-
-            QC::Sha256(material, used, outDigest);
+                material[i] = bytes[i];
+            for (QC::usize i = 0; i < sizeof(manifestDigest); ++i)
+                material[kDigestOffset + i] = manifestDigest[i];
+            for (QC::usize i = 0; i < sizeof(payloadDigest); ++i)
+                material[kDigestOffset + sizeof(manifestDigest) + i] = payloadDigest[i];
+            QC::Sha256(material, sizeof(material), outDigest);
         }
-    }
 
-    namespace
-    {
-        ValidationError validateImage(const QC::u8* bytes, QC::usize size, Image& outImage)
+        ValidationError validatePackage(const QC::u8* bytes, QC::usize size,
+                                        Package& outPackage)
         {
             if (!bytes)
                 return ValidationError::InvalidArgument;
@@ -156,125 +181,67 @@ namespace QK::Cap
             const QC::u16 abiVersion = readU16(bytes + 6);
             const QC::u32 headerSize = readU32(bytes + 8);
             const QC::u32 flags = readU32(bytes + 12);
-            const QC::u32 segmentCount = readU32(bytes + 16);
-            const QC::u32 segmentEntrySize = readU32(bytes + 20);
-            const QC::u64 segmentTableOffset = readU64(bytes + 24);
-            const QC::u64 entryRva = readU64(bytes + 32);
-            const QC::u64 imageSize = readU64(bytes + 40);
-            const QC::u64 signatureOffset = readU64(bytes + 48);
-            const QC::u32 signatureSize = readU32(bytes + 56);
-            const QC::u32 reserved = readU32(bytes + 60);
+            const QC::u32 payloadType = readU32(bytes + 16);
+            const QC::u64 manifestOffset = readU64(bytes + 20);
+            const QC::u64 manifestSize = readU64(bytes + 28);
+            const QC::u64 payloadOffset = readU64(bytes + 36);
+            const QC::u64 payloadSize = readU64(bytes + 44);
+            const QC::u64 signatureOffset = readU64(bytes + 52);
+            const QC::u32 signatureSize = readU32(bytes + 60);
+            const QC::u32 reserved = readU32(bytes + 64);
 
-            if (formatVersion != 1 || abiVersion != 1)
+            if (formatVersion != 2 || abiVersion != 1)
                 return ValidationError::UnsupportedVersion;
-            if ((flags & ~kKnownFlags) != 0)
-                return ValidationError::UnsupportedFlags;
             if ((flags & kFlagSigned) != 0)
                 return ValidationError::UnsupportedSignature;
-            if (headerSize != kHeaderSize || reserved != 0 ||
-                signatureOffset != 0 || signatureSize != 0)
+            if (flags != 0)
+                return ValidationError::UnsupportedFlags;
+            if (headerSize != kHeaderSize || payloadType != kPayloadElf64X86_64 ||
+                manifestOffset != kHeaderSize || manifestSize == 0 ||
+                signatureOffset != 0 || signatureSize != 0 || reserved != 0)
                 return ValidationError::InvalidHeader;
-            if (segmentCount < 2 || segmentCount > Image::MaxSegments ||
-                segmentEntrySize != kSegmentSize || (segmentTableOffset & 7) != 0)
-                return ValidationError::InvalidSegmentTable;
-            if (imageSize != size)
-                return ValidationError::InvalidHeader;
-
-            const QC::u64 tableBytes =
-                static_cast<QC::u64>(segmentCount) * segmentEntrySize;
-            if (segmentTableOffset < kHeaderSize ||
-                !rangeWithin(segmentTableOffset, tableBytes, imageSize))
-                return ValidationError::InvalidSegmentTable;
-
-            bool foundText = false;
-            bool foundMetadata = false;
-            bool foundTypes[6] = {};
-
-            outImage.formatVersion = formatVersion;
-            outImage.abiVersion = abiVersion;
-            outImage.flags = flags;
-            outImage.segmentCount = segmentCount;
-            outImage.entryRva = entryRva;
-            outImage.imageSize = imageSize;
-
-            for (QC::u32 i = 0; i < segmentCount; ++i)
+            for (QC::u64 i = 100; i < kHeaderSize; ++i)
             {
-                const QC::u8* entry = bytes + segmentTableOffset + i * segmentEntrySize;
-                Segment& segment = outImage.segments[i];
-                const QC::u32 rawType = readU32(entry);
-                if (rawType < static_cast<QC::u32>(SegmentType::Text) ||
-                    rawType > static_cast<QC::u32>(SegmentType::Metadata) ||
-                    foundTypes[rawType])
-                    return ValidationError::InvalidSegment;
-
-                segment.type = static_cast<SegmentType>(rawType);
-                segment.flags = readU32(entry + 4);
-                segment.fileOffset = readU64(entry + 8);
-                segment.virtualAddress = readU64(entry + 16);
-                segment.fileSize = readU64(entry + 24);
-                segment.memorySize = readU64(entry + 32);
-                segment.alignment = readU64(entry + 40);
-                foundTypes[rawType] = true;
-
-                if (!expectedPermissions(segment) ||
-                    segment.memorySize == 0 ||
-                    !isPowerOfTwo(segment.alignment) ||
-                    segment.alignment > kMaxAlignment ||
-                    segment.virtualAddress < 0x1000 ||
-                    segment.virtualAddress >= kMaxUserRva ||
-                    (segment.virtualAddress & (segment.alignment - 1)) != 0 ||
-                    (segment.fileSize != 0 &&
-                     (segment.fileOffset & (segment.alignment - 1)) != 0) ||
-                    segment.memorySize > kMaxUserRva - segment.virtualAddress ||
-                    !rangeWithin(segment.fileOffset, segment.fileSize, imageSize))
-                    return ValidationError::InvalidSegment;
-
-                if (segment.type == SegmentType::Bss && segment.fileOffset != 0)
-                    return ValidationError::InvalidSegment;
-
-                if (segment.type == SegmentType::Text)
-                    foundText = true;
-                if (segment.type == SegmentType::Metadata)
-                    foundMetadata = true;
-
-                if (segment.fileSize != 0 &&
-                    (rangesOverlap(segment.fileOffset, segment.fileSize, 0, kHeaderSize) ||
-                     rangesOverlap(segment.fileOffset, segment.fileSize,
-                                   segmentTableOffset, tableBytes)))
-                    return ValidationError::OverlappingSegments;
-
-                for (QC::u32 j = 0; j < i; ++j)
-                {
-                    const Segment& previous = outImage.segments[j];
-                    if (rangesOverlap(segment.fileOffset, segment.fileSize,
-                                      previous.fileOffset, previous.fileSize) ||
-                        rangesOverlap(segment.virtualAddress, segment.memorySize,
-                                      previous.virtualAddress, previous.memorySize))
-                        return ValidationError::OverlappingSegments;
-                }
+                if (bytes[i] != 0)
+                    return ValidationError::InvalidHeader;
             }
 
-            if (!foundText || !foundMetadata)
-                return ValidationError::InvalidSegment;
-
-            bool entryInText = false;
-            for (QC::u32 i = 0; i < segmentCount; ++i)
+            if (!rangeWithin(manifestOffset, manifestSize, size))
+                return ValidationError::InvalidManifest;
+            const QC::u64 manifestEnd = manifestOffset + manifestSize;
+            if (manifestEnd > static_cast<QC::u64>(-1) - 15)
+                return ValidationError::InvalidHeader;
+            const QC::u64 expectedPayloadOffset = (manifestEnd + 15) & ~static_cast<QC::u64>(15);
+            if (payloadOffset != expectedPayloadOffset ||
+                payloadSize < kElfHeaderSize ||
+                !rangeWithin(payloadOffset, payloadSize, size) ||
+                payloadOffset + payloadSize != size)
+                return ValidationError::InvalidPayload;
+            for (QC::u64 i = manifestEnd; i < payloadOffset; ++i)
             {
-                const Segment& segment = outImage.segments[i];
-                if (segment.type == SegmentType::Text &&
-                    entryRva >= segment.virtualAddress &&
-                    entryRva - segment.virtualAddress < segment.memorySize)
-                {
-                    entryInText = true;
-                    break;
-                }
+                if (bytes[i] != 0)
+                    return ValidationError::InvalidHeader;
             }
-            if (!entryInText)
-                return ValidationError::InvalidEntryPoint;
+
+            outPackage.formatVersion = formatVersion;
+            outPackage.abiVersion = abiVersion;
+            outPackage.flags = flags;
+            outPackage.payloadType = payloadType;
+            outPackage.manifestOffset = manifestOffset;
+            outPackage.manifestSize = manifestSize;
+            outPackage.payloadOffset = payloadOffset;
+            outPackage.payloadSize = payloadSize;
+            outPackage.signatureOffset = signatureOffset;
+            outPackage.signatureSize = signatureSize;
+            outPackage.imageSize = size;
+
+            const ValidationError elfError =
+                validateElf(bytes + payloadOffset, payloadSize, outPackage.elfEntry);
+            if (elfError != ValidationError::None)
+                return elfError;
 
             QC::u8 calculatedDigest[32];
-            computeImageDigest(bytes, segmentTableOffset, segmentCount,
-                               outImage.segments, calculatedDigest);
+            computePackageDigest(bytes, outPackage, calculatedDigest);
             QC::u8 digestDifference = 0;
             for (QC::usize i = 0; i < sizeof(calculatedDigest); ++i)
                 digestDifference |= calculatedDigest[i] ^ bytes[kDigestOffset + i];
@@ -285,12 +252,12 @@ namespace QK::Cap
         }
     }
 
-    ValidationError validate(const QC::u8* bytes, QC::usize size, Image& outImage)
+    ValidationError validate(const QC::u8* bytes, QC::usize size, Package& outPackage)
     {
-        clearImage(outImage);
-        const ValidationError error = validateImage(bytes, size, outImage);
+        clearPackage(outPackage);
+        const ValidationError error = validatePackage(bytes, size, outPackage);
         if (error != ValidationError::None)
-            clearImage(outImage);
+            clearPackage(outPackage);
         return error;
     }
 }

@@ -469,7 +469,7 @@ Execution of non-Citadel application ecosystems is explicitly deferred until the
 
 Historical note: this earlier brainstorm proposed `.cpe` (Citadel Program Executable).
 
-Status: superseded. The canonical executable artifact for Citadel apps is now `.cap` as defined in `docs/CITADEL_APP_PLATFORM_V0_1.md`.
+Status: superseded. The canonical executable artifact for Citadel apps is `.cap`, an ELF-wrapping package defined in `docs/CITADEL_APP_PLATFORM_V0_2.md`.
 
 ---
 
