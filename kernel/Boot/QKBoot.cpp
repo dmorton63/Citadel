@@ -31,6 +31,7 @@
 #include "QKRuntimeRegistries.h"
 
 #include "QArchIDT.h"
+#include "QArchGDT.h"
 #include "QArchCPU.h"
 #include "QKInterrupts.h"
 #include "QKTaskManager.h"
@@ -497,6 +498,12 @@ namespace
         }
 
         // AP-local descriptor state and SIMD state are required before broader kernel work.
+        if (!cpu || !QArch::GDT::instance().initialize(cpu->processor_id) ||
+            !QArch::GDT::instance().load(cpu->processor_id))
+        {
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
         QArch::IDT::instance().load();
         EnableFpuAndSseForCurrentCpu();
 

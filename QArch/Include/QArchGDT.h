@@ -52,12 +52,14 @@ namespace QArch
     class GDT
     {
     public:
+        static constexpr QC::u32 MAX_CPUS = 256;
+
         static GDT &instance();
 
-        void initialize();
-        void load();
+        bool initialize(QC::u32 cpuIndex = 0);
+        bool load(QC::u32 cpuIndex = 0);
 
-        void setKernelStack(QC::VirtAddr stack);
+        bool setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex = 0);
 
         // Segment selectors
         static constexpr QC::u16 KERNEL_CODE = 0x08;
@@ -72,15 +74,21 @@ namespace QArch
         GDT(const GDT &) = delete;
         GDT &operator=(const GDT &) = delete;
 
-        void setEntry(QC::usize index, QC::u32 base, QC::u32 limit,
+        void setEntry(GDTEntry *entries, QC::usize index, QC::u32 base, QC::u32 limit,
                       QC::u8 access, QC::u8 granularity);
-        void setTSSEntry(QC::usize index, QC::u64 base, QC::u32 limit);
+        void setTSSEntry(GDTEntry *entries, QC::usize index, QC::u64 base, QC::u32 limit);
 
         static constexpr QC::usize GDT_ENTRIES = 7;
 
-        GDTEntry m_entries[GDT_ENTRIES];
-        GDTPointer m_pointer;
-        TSS m_tss;
+        struct CpuState
+        {
+            GDTEntry entries[GDT_ENTRIES];
+            GDTPointer pointer;
+            TSS tss;
+            bool initialized;
+        };
+
+        CpuState m_cpus[MAX_CPUS];
     };
 
 } // namespace QArch

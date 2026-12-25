@@ -16,46 +16,61 @@ namespace QArch
 
     GDT::GDT()
     {
-        QC::String::memset(&m_tss, 0, sizeof(TSS));
-        QC::String::memset(m_entries, 0, sizeof(m_entries));
+        QC::String::memset(m_cpus, 0, sizeof(m_cpus));
     }
 
     GDT::~GDT()
     {
     }
 
-    void GDT::initialize()
+    bool GDT::initialize(QC::u32 cpuIndex)
     {
+        if (cpuIndex >= MAX_CPUS)
+        {
+            QC_LOG_ERROR("QArchGDT", "Invalid CPU index %u", cpuIndex);
+            return false;
+        }
+
+        CpuState &cpu = m_cpus[cpuIndex];
         QC_LOG_INFO("QArchGDT", "Initializing GDT");
 
         // Null descriptor
-        setEntry(0, 0, 0, 0, 0);
+        setEntry(cpu.entries, 0, 0, 0, 0, 0);
 
         // Kernel code segment (64-bit)
-        setEntry(1, 0, 0xFFFFF, 0x9A, 0xA0);
+        setEntry(cpu.entries, 1, 0, 0xFFFFF, 0x9A, 0xA0);
 
         // Kernel data segment
-        setEntry(2, 0, 0xFFFFF, 0x92, 0xC0);
+        setEntry(cpu.entries, 2, 0, 0xFFFFF, 0x92, 0xC0);
 
         // User code segment (64-bit)
-        setEntry(3, 0, 0xFFFFF, 0xFA, 0xA0);
+        setEntry(cpu.entries, 3, 0, 0xFFFFF, 0xFA, 0xA0);
 
         // User data segment
-        setEntry(4, 0, 0xFFFFF, 0xF2, 0xC0);
+        setEntry(cpu.entries, 4, 0, 0xFFFFF, 0xF2, 0xC0);
 
         // TSS
-        m_tss.iopbOffset = sizeof(TSS);
-        setTSSEntry(5, reinterpret_cast<QC::u64>(&m_tss), sizeof(TSS) - 1);
+        cpu.tss.iopbOffset = sizeof(TSS);
+        setTSSEntry(cpu.entries, 5, reinterpret_cast<QC::u64>(&cpu.tss), sizeof(TSS) - 1);
 
-        m_pointer.limit = sizeof(m_entries) - 1;
-        m_pointer.base = reinterpret_cast<QC::u64>(m_entries);
+        cpu.pointer.limit = sizeof(cpu.entries) - 1;
+        cpu.pointer.base = reinterpret_cast<QC::u64>(cpu.entries);
+        cpu.initialized = true;
 
         QC_LOG_INFO("QArchGDT", "GDT initialized with %lu entries", GDT_ENTRIES);
+        return true;
     }
 
-    void GDT::load()
+    bool GDT::load(QC::u32 cpuIndex)
     {
-        asm volatile("lgdt %0" : : "m"(m_pointer));
+        if (cpuIndex >= MAX_CPUS || !m_cpus[cpuIndex].initialized)
+        {
+            QC_LOG_ERROR("QArchGDT", "Cannot load uninitialized GDT for CPU %u", cpuIndex);
+            return false;
+        }
+
+        CpuState &cpu = m_cpus[cpuIndex];
+        asm volatile("lgdt %0" : : "m"(cpu.pointer));
 
         // Reload segment registers
         asm volatile(
@@ -76,27 +91,34 @@ namespace QArch
         asm volatile("ltr %0" : : "r"(static_cast<QC::u16>(TSS_SELECTOR)));
 
         QC_LOG_INFO("QArchGDT", "GDT loaded");
+        return true;
     }
 
-    void GDT::setKernelStack(QC::VirtAddr stack)
+    bool GDT::setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex)
     {
-        m_tss.rsp0 = stack;
+        if (cpuIndex >= MAX_CPUS || !m_cpus[cpuIndex].initialized || stack == 0)
+        {
+            QC_LOG_ERROR("QArchGDT", "Cannot set kernel stack for CPU %u", cpuIndex);
+            return false;
+        }
+        m_cpus[cpuIndex].tss.rsp0 = stack;
+        return true;
     }
 
-    void GDT::setEntry(QC::usize index, QC::u32 base, QC::u32 limit,
+    void GDT::setEntry(GDTEntry *entries, QC::usize index, QC::u32 base, QC::u32 limit,
                        QC::u8 access, QC::u8 granularity)
     {
-        m_entries[index].baseLow = base & 0xFFFF;
-        m_entries[index].baseMiddle = (base >> 16) & 0xFF;
-        m_entries[index].baseHigh = (base >> 24) & 0xFF;
-        m_entries[index].limitLow = limit & 0xFFFF;
-        m_entries[index].granularity = ((limit >> 16) & 0x0F) | (granularity & 0xF0);
-        m_entries[index].access = access;
+        entries[index].baseLow = base & 0xFFFF;
+        entries[index].baseMiddle = (base >> 16) & 0xFF;
+        entries[index].baseHigh = (base >> 24) & 0xFF;
+        entries[index].limitLow = limit & 0xFFFF;
+        entries[index].granularity = ((limit >> 16) & 0x0F) | (granularity & 0xF0);
+        entries[index].access = access;
     }
 
-    void GDT::setTSSEntry(QC::usize index, QC::u64 base, QC::u32 limit)
+    void GDT::setTSSEntry(GDTEntry *entries, QC::usize index, QC::u64 base, QC::u32 limit)
     {
-        GDTEntry64 *entry = reinterpret_cast<GDTEntry64 *>(&m_entries[index]);
+        GDTEntry64 *entry = reinterpret_cast<GDTEntry64 *>(&entries[index]);
 
         entry->limitLow = limit & 0xFFFF;
         entry->baseLow = base & 0xFFFF;

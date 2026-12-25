@@ -4,6 +4,7 @@
 #include "QArchGDT.h"
 #include "QArchIDT.h"
 #include "QKInterrupts.h"
+#include "QCBuiltins.h"
 
 namespace QK::Boot::Arch
 {
@@ -20,10 +21,15 @@ namespace QK::Boot::Arch
             Log("CPU initialized\r\n");
         }
 
-        QArch::GDT::instance().initialize();
+        if (!QArch::GDT::instance().initialize() || !QArch::GDT::instance().load())
+        {
+            if (Log)
+                Log("GDT initialization/load failed\r\n");
+            QC::halt();
+        }
         if (Log)
         {
-            Log("GDT initialized\r\n");
+            Log("GDT initialized and loaded\r\n");
         }
 
         QArch::IDT::instance().initialize();
