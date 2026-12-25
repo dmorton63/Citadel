@@ -672,7 +672,7 @@ This document is the canonical source for OS hooks and runtime integration requi
 
 ## **18. Platform Bring-Up Roadmap Addendum**
 
-- Implement `.cap` loader validation and segment mapping.
+- CAP0 v0.1 structural validation is implemented in `QKernel/Include/QKCapLoader.h`; segment mapping remains pending.
 - Implement app entry ABI and `AppContext` handoff.
 - Implement syscall families (FileSystem + Time first).
 - Implement syscall dispatcher and wrappers from `docs/CITADEL_SYSCALL_ABI_V0_1.md`.

@@ -17,41 +17,67 @@ Citadel defines three primary app artifacts:
 - Manifest: `app.manifest.json`
 - Optional symbol file: `.capsym`
 
-A `.cap` may be a single binary image or a signed container with one primary image and resources.
+CAP0 v0.1 is a single unsigned image container with a sibling `app.manifest.json`.
+Signed packages, embedded resources, and import/export tables are reserved for a
+later format revision; v0.1 validation rejects signed images rather than treating
+an unverified signature as trusted.
 
 ## 3. CAP Binary Layout (MVP)
 
-Byte order: little-endian.
-Pointer width: 64-bit.
+Byte order: little-endian. Pointer width: 64-bit. All offsets and sizes are
+unsigned. The fixed 96-byte header is:
 
-Header fields:
-- Magic: `CAP0`
-- Format version: `0x0001`
-- ABI version: `0x0001`
-- Flags: bitfield (PIE, signed, debug)
-- Entry RVA: relative virtual address for app entry stub
-- Segment table offset
-- Import table offset
-- Export table offset
-- Resource table offset
-- Signature block offset
-- Image checksum
+| Offset | Size | Field | v0.1 rule |
+|---:|---:|---|---|
+| 0 | 4 | Magic | ASCII `CAP0` |
+| 4 | 2 | Format version | `1` |
+| 6 | 2 | ABI version | `1` |
+| 8 | 4 | Header size | `96` |
+| 12 | 4 | Flags | bit 0 PIE; bit 1 signed (rejected); bit 2 debug; other bits rejected |
+| 16 | 4 | Segment count | 2 through 16 |
+| 20 | 4 | Segment entry size | `48` |
+| 24 | 8 | Segment table offset | 8-byte aligned |
+| 32 | 8 | Entry RVA | Must lie inside `.text` |
+| 40 | 8 | Image size | Must equal the exact file length |
+| 48 | 8 | Signature offset | Must be zero |
+| 56 | 4 | Signature size | Must be zero |
+| 60 | 4 | Reserved | Must be zero |
+| 64 | 32 | Image digest | Digest described below |
 
-Required segments:
-- `.text` executable code
-- `.rodata` immutable data
-- `.data` writable initialized data
-- `.bss` writable zero-init data
-- `.capmeta` metadata used by loader/runtime
+Each 48-byte segment entry contains seven little-endian fields: `type:u32`,
+`flags:u32`, `fileOffset:u64`, `virtualAddress:u64`, `fileSize:u64`,
+`memorySize:u64`, and `alignment:u64`. Types are 1 `.text`, 2 `.rodata`,
+3 `.data`, 4 `.bss`, and 5 `.capmeta`. Exactly one `.text` and one `.capmeta`
+are required; each other type may appear at most once. Segments must have
+non-overlapping file and virtual ranges, power-of-two alignment no greater than
+2 MiB, and RVAs in the lower canonical user-address range. `.text` is read/execute,
+`.rodata` and `.capmeta` are read-only, and `.data` and `.bss` are read/write;
+writable-executable segments are invalid. `.bss` has no file payload. Other
+segments have non-empty payloads, and only `.data` may have a memory size larger
+than its file size.
+
+The digest is SHA-256 over, in order: header bytes 0–63, the raw segment table,
+then one SHA-256 digest for each segment's file payload in table order. This
+binds all header fields and segment metadata without including the digest field
+itself. Padding bytes not referenced by the header or segments are ignored.
+This digest detects corruption; it does not authenticate the publisher.
+
+CAP0 v0.1 defines no import, export, resource, relocation, or signature table.
+The PIE flag means that segment RVAs are base-relative and code is position
+independent; there are no relocation records in this version.
 
 ## 4. Loader Contract
 
-At launch, the Citadel loader must:
-1. Verify magic, version, checksum, and signature policy.
-2. Map segments with correct page permissions.
-3. Resolve imports against kernel service table and shared runtime modules.
-4. Build process context (argv, env, working dir, capability token).
-5. Transfer control to entry stub.
+The current validation-only loader checks the CAP0 header, supported flags,
+segment-table bounds, segment kinds and permissions, range overlap, entry RVA,
+and image digest before any mapping is attempted. It rejects signed images
+because v0.1 does not define a signature format or trust policy. This validation
+does not authenticate packages and does not map or execute them.
+
+Later loader stages must map validated segments with correct page permissions,
+resolve imports, build process context, enforce manifest capabilities, and
+transfer control to the entry stub. They must not treat a valid digest as a
+publisher signature.
 
 Exit behavior:
 - App returns `Int32` status code.
@@ -206,7 +232,7 @@ Suggested CLI shape:
 
 ## 13. MVP Implementation Order
 
-1. CAP loader validation + segment mapping.
+1. CAP0 v0.1 validation (implemented); segment mapping remains pending.
 2. Process start ABI and `AppContext` handoff.
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.

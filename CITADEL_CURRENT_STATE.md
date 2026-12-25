@@ -220,6 +220,10 @@ Status labels used below:
 - Built-in apps: **Working/Partial** (Explorer lists mounted volumes and folders and opens `.html`/`.cuiml` files; Tasks shows processors, memory, TPM/Secure Boot status, running applications and per-CPU scheduler tasks; the System menu offers Lock, Restart and Shutdown, with Update and Hibernate shown disabled)
 - Desktop signature gate: **Working** (`DESKTOP.CML` signature verification and PCR 7 measurement remain part of boot; the desktop layout itself is no longer loaded from JSON/CUI-ML/QCQL documents)
 
+### Native App Platform
+- CAP0 v0.1 structural validation: **Partial** (`QK::Cap::validate` checks header/version, segment table, permissions, overlap, entry RVA, and SHA-256 digest; mapping, execution, and publisher authentication are not implemented)
+- Syscall dispatcher and app entry ABI: **Design/Stub** (ABI declarations exist; syscall dispatch currently returns `NotImplemented`)
+
 ### CQL / Data Runtime
 - QCQL engine core: **Working** (database create/open/close, table creation, page allocation/I/O, row serialization, primary-key index rebuild/lookup, FK constraint enforcement on insert/update/delete, crash-safety write-barrier via generation counters)
 - QCQL system tables: **Partial** (`initializeSystemTables()` bootstraps `Themes`, `ThemeTokens`, and `Capabilities`; desktop code creates/seeds document and relational tables for layouts, chunks, regions, controls, properties, and bindings)
