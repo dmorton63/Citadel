@@ -46,12 +46,13 @@ namespace QK::Memory
     public:
         static VMM &instance();
 
-        void initialize();
+        QC::Status initialize(QC::PhysAddr kernelPML4);
 
         // Page table management
         QC::PhysAddr createAddressSpace();
-        void destroyAddressSpace(QC::PhysAddr pml4);
-        void switchAddressSpace(QC::PhysAddr pml4);
+        // Requires an inactive root; mapped leaf frames remain caller-owned.
+        QC::Status destroyAddressSpace(QC::PhysAddr pml4);
+        QC::Status switchAddressSpace(QC::PhysAddr pml4);
         QC::PhysAddr currentAddressSpace() const;
 
         // Mapping operations
@@ -59,11 +60,23 @@ namespace QK::Memory
         QC::Status mapRange(QC::VirtAddr virt, QC::PhysAddr phys, QC::usize size, PageFlags flags);
         QC::Status unmap(QC::VirtAddr virt);
         QC::Status unmapRange(QC::VirtAddr virt, QC::usize size);
+        // Explicit-root mutations target inactive spaces; active wrappers flush the local TLB.
+        QC::Status mapInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                     QC::PhysAddr phys, PageFlags flags);
+        QC::Status mapRangeInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                          QC::PhysAddr phys, QC::usize size,
+                                          PageFlags flags);
+        QC::Status unmapInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt);
+        QC::Status unmapRangeInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                            QC::usize size);
 
         // Query operations
         QC::PhysAddr translate(QC::VirtAddr virt) const;
         PageFlags getFlags(QC::VirtAddr virt) const;
         bool isMapped(QC::VirtAddr virt) const;
+        QC::PhysAddr translateInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
+        PageFlags getFlagsInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
+        bool isMappedInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
 
         // Virtual address allocation
         QC::VirtAddr allocate(QC::usize size, PageFlags flags);
@@ -75,11 +88,15 @@ namespace QK::Memory
         VMM(const VMM &) = delete;
         VMM &operator=(const VMM &) = delete;
 
-        QC::u64 *getOrCreateTable(QC::u64 *parent, QC::usize index);
+        QC::u64 *getOrCreateTable(QC::u64 *parent, QC::usize index,
+                                  bool user, bool writable, QC::Status &status);
+        QC::u64 *getExistingTable(QC::u64 *parent, QC::usize index,
+                                  QC::Status &status) const;
         void invalidatePage(QC::VirtAddr addr);
 
         QC::PhysAddr m_kernelPML4;
         QC::VirtAddr m_nextVirtualAddress;
+        bool m_initialized;
     };
 
 } // namespace QK::Memory

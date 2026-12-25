@@ -206,7 +206,7 @@ Status labels used below:
 
 ### Memory Management
 - Physical page allocator (PMM): **Partial** (boot initializes a bitmap from Limine's usable ranges; page zero and reserved ranges are not allocatable; bootloader/ACPI reclaimable ranges remain reserved)
-- User address spaces: **Design/Stub** (VMM code is not initialized or integrated with process execution; CAP segment mapping remains blocked)
+- User address spaces: **Partial** (VMM attaches to Limine's active kernel page tables; created roots share higher-half kernel mappings and support isolated lower-half user page mappings with U/S and W^X checks; process switching, user entry, and CAP segment mapping remain pending)
 
 ### Storage + Filesystems
 - VFS layer (`QFS::VFS`) + FAT probing/mounting: **Working**

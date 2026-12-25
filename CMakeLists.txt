@@ -177,3 +177,16 @@ target_include_directories(test_pmm PRIVATE
     QKMemory/Include
 )
 add_test(NAME pmm COMMAND test_pmm)
+
+add_executable(test_vmm
+    tools/tests/test_vmm.cpp
+    QKMemory/Src/QKMemPMM.cpp
+    QKMemory/Src/QKMemVMM.cpp
+    QKMemory/Src/QKMemTranslator.cpp
+    QCCore/Src/QCString.cpp
+)
+target_include_directories(test_vmm PRIVATE
+    QCCore/Include
+    QKMemory/Include
+)
+add_test(NAME vmm COMMAND test_vmm)

@@ -38,6 +38,7 @@
 #include "QKTime.h"
 #include "QKMemHeap.h"
 #include "QKMemPMM.h"
+#include "QKMemVMM.h"
 #include "QDrvTimer.h"
 
 namespace
@@ -2788,6 +2789,11 @@ namespace QKBoot
                 g_Log("PMM: initialization failed\r\n");
             return;
         }
+
+        auto& vmm = QK::Memory::VMM::instance();
+        const QC::Status vmmStatus = vmm.initialize(vmm.currentAddressSpace());
+        if (vmmStatus != QC::Status::Success && g_Log)
+            g_Log("VMM: failed to attach to the active kernel page tables\r\n");
     }
 
     void initializeDrivers()

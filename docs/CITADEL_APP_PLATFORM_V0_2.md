@@ -119,6 +119,12 @@ work. It rejects signed images because v0.2 defines no signature format or trust
 policy. Validation does not authenticate packages and does not map or execute
 them.
 
+The VMM now attaches to the active kernel page tables and can create address
+spaces with shared higher-half kernel mappings and isolated lower-half user
+pages. User mappings require U/S permissions at every page-table level; writable
+executable user pages are rejected. Process switching, user-mode entry, CAP
+segment mapping, and ownership of mapped application frames remain pending.
+
 Later loader stages must map validated segments with correct page permissions,
 resolve imports, build process context, enforce manifest capabilities, and
 transfer control to the entry stub. They must not treat a valid digest as a
@@ -289,7 +295,7 @@ Suggested CLI shape:
 
 ## 13. MVP Implementation Order
 
-1. CAP0 v0.2 ELF-container validation and packaging (implemented); per-process address spaces and ELF mapping remain pending.
+1. CAP0 v0.2 ELF-container validation/packaging and basic isolated user-page mapping (implemented); process switching and ELF mapping remain pending.
 2. Process start ABI and `AppContext` handoff.
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.

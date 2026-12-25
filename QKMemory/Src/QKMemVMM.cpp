@@ -8,27 +8,84 @@
 #include "QCLogger.h"
 #include "QCString.h"
 
-// Early page allocator for when PMM isn't ready yet
-extern "C" QC::PhysAddr earlyAllocatePage();
-
 namespace QK::Memory
 {
-
-    // Helper to allocate a page table page - use early allocator since PMM isn't fully initialized
-    static QC::PhysAddr allocatePageTablePage()
+    namespace
     {
-        // Always use the early allocator for simplicity since PMM may not be ready
-        return earlyAllocatePage();
+        constexpr QC::u64 kPresent = 1ull << 0;
+        constexpr QC::u64 kWritable = 1ull << 1;
+        constexpr QC::u64 kUser = 1ull << 2;
+        constexpr QC::u64 kLarge = 1ull << 7;
+        constexpr QC::u64 kNoExecute = 1ull << 63;
+        constexpr QC::u64 kPhysicalAddressMask = 0x000FFFFFFFFFF000ull;
+        constexpr QC::u64 kOneGiBAddressMask = 0x000FFFFFC0000000ull;
+        constexpr QC::u64 kTwoMiBAddressMask = 0x000FFFFFFFE00000ull;
+        constexpr QC::u64 kUserAddressLimit = 0x0000800000000000ull;
+        constexpr QC::u64 kAllowedPageFlags =
+            static_cast<QC::u64>(PageFlags::Present) |
+            static_cast<QC::u64>(PageFlags::Writable) |
+            static_cast<QC::u64>(PageFlags::User) |
+            static_cast<QC::u64>(PageFlags::WriteThrough) |
+            static_cast<QC::u64>(PageFlags::NoCache) |
+            static_cast<QC::u64>(PageFlags::Global) |
+            static_cast<QC::u64>(PageFlags::NoExecute);
+
+        bool isCanonical(QC::VirtAddr address)
+        {
+            const QC::u64 upper = address >> 48;
+            const bool sign = ((address >> 47) & 1) != 0;
+            return sign ? upper == 0xFFFF : upper == 0;
+        }
+
+        bool pageCountForSize(QC::usize size, QC::usize& outPages)
+        {
+            if (size == 0 || size > static_cast<QC::usize>(~QC::usize{0}) - (PAGE_SIZE - 1))
+                return false;
+            outPages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+            return outPages != 0;
+        }
+
+        bool rangeFits(QC::u64 base, QC::usize pages)
+        {
+            return pages != 0 &&
+                   static_cast<QC::u64>(pages - 1) <=
+                       (~QC::u64{0} - base) / PAGE_SIZE;
+        }
+
+        bool canonicalRange(QC::VirtAddr base, QC::usize pages)
+        {
+            if (!rangeFits(base, pages))
+                return false;
+            const QC::VirtAddr last = base + (pages - 1) * PAGE_SIZE;
+            return isCanonical(base) && isCanonical(last) &&
+                   ((base >> 47) & 1) == ((last >> 47) & 1);
+        }
+
+        void releaseUserTable(QC::PhysAddr tablePhysical, QC::u32 level)
+        {
+            QC::u64* table = phys_to_virt<QC::u64>(tablePhysical);
+            if (level > 1)
+            {
+                for (QC::usize index = 0; index < 512; ++index)
+                {
+                    const QC::u64 entry = table[index];
+                    if ((entry & kPresent) != 0 && (entry & kLarge) == 0)
+                        releaseUserTable(entry & kPhysicalAddressMask, level - 1);
+                }
+            }
+            PMM::instance().freePage(tablePhysical);
+        }
     }
 
-    VMM &VMM::instance()
+    VMM& VMM::instance()
     {
         static VMM s_instance;
         return s_instance;
     }
 
     VMM::VMM()
-        : m_kernelPML4(0), m_nextVirtualAddress(0xFFFF900000000000ULL)
+        : m_kernelPML4(0), m_nextVirtualAddress(0xFFFF900000000000ULL),
+          m_initialized(false)
     {
     }
 
@@ -36,274 +93,443 @@ namespace QK::Memory
     {
     }
 
-    void VMM::initialize()
+    QC::Status VMM::initialize(QC::PhysAddr kernelPML4)
     {
-        QC_LOG_INFO("QKMemVMM", "Initializing virtual memory manager");
+        if (!PMM::instance().isInitialized() || kernelPML4 == 0 ||
+            (kernelPML4 & (PAGE_SIZE - 1)) != 0 ||
+            (kernelPML4 & ~kPhysicalAddressMask) != 0)
+            return QC::Status::InvalidParam;
+        if (m_initialized)
+            return m_kernelPML4 == kernelPML4 ? QC::Status::Success : QC::Status::Busy;
 
-        // Create kernel page tables
-        m_kernelPML4 = PMM::instance().allocatePage();
-        if (m_kernelPML4 == 0)
-        {
-            QC_LOG_FATAL("QKMemVMM", "Failed to allocate kernel PML4");
-            return;
-        }
-
-        QC::String::memset(phys_to_virt<void>(m_kernelPML4), 0, PAGE_SIZE);
-
-        QC_LOG_INFO("QKMemVMM", "VMM initialized, kernel PML4 at 0x%lx", m_kernelPML4);
+        m_kernelPML4 = kernelPML4;
+        m_initialized = true;
+        QC_LOG_INFO("QKMemVMM", "Using active kernel PML4 at 0x%lx", m_kernelPML4);
+        return QC::Status::Success;
     }
 
     QC::PhysAddr VMM::createAddressSpace()
     {
-        QC::PhysAddr pml4 = PMM::instance().allocatePage();
-        if (pml4 == 0)
+        if (!m_initialized)
             return 0;
 
-        QC::String::memset(phys_to_virt<void>(pml4), 0, PAGE_SIZE);
+        const QC::PhysAddr pml4Physical = PMM::instance().allocatePage();
+        if (pml4Physical == 0)
+            return 0;
 
-        // Copy kernel mappings (upper half)
-        QC::u64 *kernelTable = phys_to_virt<QC::u64>(m_kernelPML4);
-        QC::u64 *newTable = phys_to_virt<QC::u64>(pml4);
+        QC::u64* kernelTable = phys_to_virt<QC::u64>(m_kernelPML4);
+        QC::u64* newTable = phys_to_virt<QC::u64>(pml4Physical);
+        QC::String::memset(newTable, 0, PAGE_SIZE);
+        for (QC::usize index = 256; index < 512; ++index)
+            newTable[index] = kernelTable[index] & ~kUser;
 
-        for (int i = 256; i < 512; ++i)
+        return pml4Physical;
+    }
+
+    QC::Status VMM::destroyAddressSpace(QC::PhysAddr pml4)
+    {
+        if (!m_initialized || pml4 == 0 || (pml4 & (PAGE_SIZE - 1)) != 0)
+            return QC::Status::InvalidParam;
+        if (pml4 == m_kernelPML4)
+            return QC::Status::InvalidParam;
+
+        QC::u64* root = phys_to_virt<QC::u64>(pml4);
+        for (QC::usize index = 0; index < 256; ++index)
         {
-            newTable[i] = kernelTable[i];
+            const QC::u64 entry = root[index];
+            if ((entry & kPresent) != 0 && (entry & kLarge) == 0)
+                releaseUserTable(entry & kPhysicalAddressMask, 3);
         }
-
-        return pml4;
-    }
-
-    void VMM::destroyAddressSpace(QC::PhysAddr pml4)
-    {
-        if (pml4 == 0 || pml4 == m_kernelPML4)
-            return;
-
-        // TODO: Recursively free page tables (only user-space)
         PMM::instance().freePage(pml4);
+        return QC::Status::Success;
     }
 
-    void VMM::switchAddressSpace(QC::PhysAddr pml4)
+    QC::Status VMM::switchAddressSpace(QC::PhysAddr pml4)
     {
+        if (!m_initialized || pml4 == 0 || (pml4 & (PAGE_SIZE - 1)) != 0 ||
+            (pml4 & ~kPhysicalAddressMask) != 0)
+            return QC::Status::InvalidParam;
+
         asm volatile("mov %0, %%cr3" : : "r"(pml4) : "memory");
+        return QC::Status::Success;
     }
 
     QC::PhysAddr VMM::currentAddressSpace() const
     {
         QC::PhysAddr cr3;
         asm volatile("mov %%cr3, %0" : "=r"(cr3));
-        return cr3;
+        return cr3 & kPhysicalAddressMask;
     }
 
     QC::Status VMM::map(QC::VirtAddr virt, QC::PhysAddr phys, PageFlags flags)
     {
-        QC::PhysAddr pml4Addr = currentAddressSpace();
-        QC_LOG_DEBUG("QKMemVMM", "Mapping virt=0x%lx -> phys=0x%lx, CR3=0x%lx", virt, phys, pml4Addr);
-
-        QC::u64 *pml4 = phys_to_virt<QC::u64>(pml4Addr);
-        QC_LOG_DEBUG("QKMemVMM", "PML4 virtual addr=0x%lx", reinterpret_cast<QC::VirtAddr>(pml4));
-
-        // Get or create PDPT
-        QC::u64 *pdpt = getOrCreateTable(pml4, pml4Index(virt));
-        if (!pdpt)
-            return QC::Status::OutOfMemory;
-        QC_LOG_DEBUG("QKMemVMM", "Got PDPT");
-
-        // Get or create PD
-        QC::u64 *pd = getOrCreateTable(pdpt, pdptIndex(virt));
-        if (!pd)
-            return QC::Status::OutOfMemory;
-        QC_LOG_DEBUG("QKMemVMM", "Got PD");
-
-        // Get or create PT
-        QC::u64 *pt = getOrCreateTable(pd, pdIndex(virt));
-        if (!pt)
-            return QC::Status::OutOfMemory;
-        QC_LOG_DEBUG("QKMemVMM", "Got PT");
-
-        // Set the page table entry
-        QC::u64 entry = phys | static_cast<QC::u64>(flags);
-        pt[ptIndex(virt)] = entry;
-
-        invalidatePage(virt);
-
-        return QC::Status::Success;
+        const QC::PhysAddr pml4 = currentAddressSpace();
+        const QC::Status status = mapInAddressSpace(pml4, virt, phys, flags);
+        if (status == QC::Status::Success)
+            invalidatePage(virt);
+        return status;
     }
 
-    QC::Status VMM::mapRange(QC::VirtAddr virt, QC::PhysAddr phys, QC::usize size, PageFlags flags)
+    QC::Status VMM::mapRange(QC::VirtAddr virt, QC::PhysAddr phys,
+                             QC::usize size, PageFlags flags)
     {
-        QC::usize pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
-
-        for (QC::usize i = 0; i < pages; ++i)
+        const QC::PhysAddr pml4 = currentAddressSpace();
+        const QC::Status status = mapRangeInAddressSpace(pml4, virt, phys, size, flags);
+        if (status == QC::Status::Success)
         {
-            QC::Status status = map(virt + i * PAGE_SIZE, phys + i * PAGE_SIZE, flags);
-            if (status != QC::Status::Success)
+            QC::usize pages = 0;
+            if (pageCountForSize(size, pages))
             {
-                // Rollback
-                for (QC::usize j = 0; j < i; ++j)
-                {
-                    unmap(virt + j * PAGE_SIZE);
-                }
-                return status;
+                for (QC::usize i = 0; i < pages; ++i)
+                    invalidatePage(virt + i * PAGE_SIZE);
             }
         }
-
-        return QC::Status::Success;
+        return status;
     }
 
     QC::Status VMM::unmap(QC::VirtAddr virt)
     {
-        QC::PhysAddr pml4Addr = currentAddressSpace();
-        QC::u64 *pml4 = phys_to_virt<QC::u64>(pml4Addr);
-
-        QC::u64 pml4Entry = pml4[pml4Index(virt)];
-        if (!(pml4Entry & 1))
-            return QC::Status::NotFound;
-
-        QC::u64 *pdpt = phys_to_virt<QC::u64>(pml4Entry & ~0xFFFULL);
-        QC::u64 pdptEntry = pdpt[pdptIndex(virt)];
-        if (!(pdptEntry & 1))
-            return QC::Status::NotFound;
-
-        QC::u64 *pd = phys_to_virt<QC::u64>(pdptEntry & ~0xFFFULL);
-        QC::u64 pdEntry = pd[pdIndex(virt)];
-        if (!(pdEntry & 1))
-            return QC::Status::NotFound;
-
-        QC::u64 *pt = phys_to_virt<QC::u64>(pdEntry & ~0xFFFULL);
-        pt[ptIndex(virt)] = 0;
-
-        invalidatePage(virt);
-
-        return QC::Status::Success;
+        const QC::PhysAddr pml4 = currentAddressSpace();
+        const QC::Status status = unmapInAddressSpace(pml4, virt);
+        if (status == QC::Status::Success)
+            invalidatePage(virt);
+        return status;
     }
 
     QC::Status VMM::unmapRange(QC::VirtAddr virt, QC::usize size)
     {
-        QC::usize pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+        const QC::PhysAddr pml4 = currentAddressSpace();
+        QC::usize pages = 0;
+        if (!pageCountForSize(size, pages) || (virt & (PAGE_SIZE - 1)) != 0 ||
+            !canonicalRange(virt, pages))
+            return QC::Status::InvalidParam;
 
         for (QC::usize i = 0; i < pages; ++i)
         {
-            unmap(virt + i * PAGE_SIZE);
+            const QC::VirtAddr address = virt + i * PAGE_SIZE;
+            const QC::Status status = unmapInAddressSpace(pml4, address);
+            if (status != QC::Status::Success)
+                return status;
+            invalidatePage(address);
         }
+        return QC::Status::Success;
+    }
 
+    QC::Status VMM::mapInAddressSpace(QC::PhysAddr pml4Physical,
+                                      QC::VirtAddr virt, QC::PhysAddr phys,
+                                      PageFlags flags)
+    {
+        if (!m_initialized || pml4Physical == 0 ||
+            (pml4Physical & (PAGE_SIZE - 1)) != 0 ||
+            (virt & (PAGE_SIZE - 1)) != 0 ||
+            (phys & (PAGE_SIZE - 1)) != 0 || phys == 0 ||
+            (phys & ~kPhysicalAddressMask) != 0 || !isCanonical(virt))
+            return QC::Status::InvalidParam;
+
+        const QC::u64 rawFlags = static_cast<QC::u64>(flags);
+        const bool user = (rawFlags & kUser) != 0;
+        const bool writable = (rawFlags & kWritable) != 0;
+        if ((rawFlags & ~kAllowedPageFlags) != 0 ||
+            (rawFlags & kPresent) == 0 ||
+            (user && (virt < PAGE_SIZE || virt >= kUserAddressLimit ||
+                      pml4Physical == m_kernelPML4 ||
+                      (rawFlags & static_cast<QC::u64>(PageFlags::Global)) != 0 ||
+                      (writable && (rawFlags & kNoExecute) == 0))))
+            return QC::Status::InvalidParam;
+
+        QC::u64* table = phys_to_virt<QC::u64>(pml4Physical);
+        QC::Status status = QC::Status::Success;
+        table = getOrCreateTable(table, pml4Index(virt), user, writable, status);
+        if (!table)
+            return status;
+        table = getOrCreateTable(table, pdptIndex(virt), user, writable, status);
+        if (!table)
+            return status;
+        table = getOrCreateTable(table, pdIndex(virt), user, writable, status);
+        if (!table)
+            return status;
+
+        QC::u64& pageEntry = table[ptIndex(virt)];
+        if ((pageEntry & kPresent) != 0)
+            return QC::Status::Busy;
+        pageEntry = phys | rawFlags;
+        return QC::Status::Success;
+    }
+
+    QC::Status VMM::mapRangeInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                           QC::PhysAddr phys, QC::usize size,
+                                           PageFlags flags)
+    {
+        QC::usize pages = 0;
+        if (!pageCountForSize(size, pages) ||
+            (virt & (PAGE_SIZE - 1)) != 0 ||
+            (phys & (PAGE_SIZE - 1)) != 0 ||
+            !canonicalRange(virt, pages) || !rangeFits(phys, pages))
+            return QC::Status::InvalidParam;
+        const bool user = (static_cast<QC::u64>(flags) & kUser) != 0;
+        if (user && (virt < PAGE_SIZE ||
+                     virt + (pages - 1) * PAGE_SIZE >= kUserAddressLimit))
+            return QC::Status::InvalidParam;
+
+        for (QC::usize i = 0; i < pages; ++i)
+        {
+            const QC::VirtAddr virtualPage = virt + i * PAGE_SIZE;
+            const QC::PhysAddr physicalPage = phys + i * PAGE_SIZE;
+            const QC::Status status =
+                mapInAddressSpace(pml4, virtualPage, physicalPage, flags);
+            if (status != QC::Status::Success)
+            {
+                for (QC::usize rollback = 0; rollback < i; ++rollback)
+                {
+                    (void)unmapInAddressSpace(pml4, virt + rollback * PAGE_SIZE);
+                }
+                return status;
+            }
+        }
+        return QC::Status::Success;
+    }
+
+    QC::Status VMM::unmapInAddressSpace(QC::PhysAddr pml4Physical, QC::VirtAddr virt)
+    {
+        if (!m_initialized || pml4Physical == 0 ||
+            (pml4Physical & (PAGE_SIZE - 1)) != 0 ||
+            (virt & (PAGE_SIZE - 1)) != 0 || !isCanonical(virt))
+            return QC::Status::InvalidParam;
+
+        QC::Status status = QC::Status::Success;
+        QC::u64* table = phys_to_virt<QC::u64>(pml4Physical);
+        table = getExistingTable(table, pml4Index(virt), status);
+        if (!table)
+            return status;
+        table = getExistingTable(table, pdptIndex(virt), status);
+        if (!table)
+            return status;
+        table = getExistingTable(table, pdIndex(virt), status);
+        if (!table)
+            return status;
+
+        QC::u64& pageEntry = table[ptIndex(virt)];
+        if ((pageEntry & kPresent) == 0)
+            return QC::Status::NotFound;
+        pageEntry = 0;
+        return QC::Status::Success;
+    }
+
+    QC::Status VMM::unmapRangeInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                             QC::usize size)
+    {
+        QC::usize pages = 0;
+        if (!pageCountForSize(size, pages) ||
+            (virt & (PAGE_SIZE - 1)) != 0 || !canonicalRange(virt, pages))
+            return QC::Status::InvalidParam;
+
+        for (QC::usize i = 0; i < pages; ++i)
+        {
+            const QC::Status status =
+                unmapInAddressSpace(pml4, virt + i * PAGE_SIZE);
+            if (status != QC::Status::Success)
+                return status;
+        }
         return QC::Status::Success;
     }
 
     QC::PhysAddr VMM::translate(QC::VirtAddr virt) const
     {
-        QC::PhysAddr pml4Addr = currentAddressSpace();
-        QC::u64 *pml4 = phys_to_virt<QC::u64>(pml4Addr);
+        return translateInAddressSpace(currentAddressSpace(), virt);
+    }
 
-        QC::u64 pml4Entry = pml4[pml4Index(virt)];
-        if (!(pml4Entry & 1))
+    QC::PhysAddr VMM::translateInAddressSpace(QC::PhysAddr pml4Physical,
+                                              QC::VirtAddr virt) const
+    {
+        if (!m_initialized || pml4Physical == 0 ||
+            (pml4Physical & (PAGE_SIZE - 1)) != 0 || !isCanonical(virt))
             return 0;
 
-        QC::u64 *pdpt = phys_to_virt<QC::u64>(pml4Entry & ~0xFFFULL);
-        QC::u64 pdptEntry = pdpt[pdptIndex(virt)];
-        if (!(pdptEntry & 1))
+        QC::u64* pml4 = phys_to_virt<QC::u64>(pml4Physical);
+        const QC::u64 pml4Entry = pml4[pml4Index(virt)];
+        if ((pml4Entry & kPresent) == 0 || (pml4Entry & kLarge) != 0)
             return 0;
 
-        QC::u64 *pd = phys_to_virt<QC::u64>(pdptEntry & ~0xFFFULL);
-        QC::u64 pdEntry = pd[pdIndex(virt)];
-        if (!(pdEntry & 1))
+        QC::u64* pdpt = phys_to_virt<QC::u64>(pml4Entry & kPhysicalAddressMask);
+        const QC::u64 pdptEntry = pdpt[pdptIndex(virt)];
+        if ((pdptEntry & kPresent) == 0)
             return 0;
+        if ((pdptEntry & kLarge) != 0)
+            return (pdptEntry & kOneGiBAddressMask) | (virt & ((1ull << 30) - 1));
 
-        QC::u64 *pt = phys_to_virt<QC::u64>(pdEntry & ~0xFFFULL);
-        QC::u64 ptEntry = pt[ptIndex(virt)];
-        if (!(ptEntry & 1))
+        QC::u64* pd = phys_to_virt<QC::u64>(pdptEntry & kPhysicalAddressMask);
+        const QC::u64 pdEntry = pd[pdIndex(virt)];
+        if ((pdEntry & kPresent) == 0)
             return 0;
+        if ((pdEntry & kLarge) != 0)
+            return (pdEntry & kTwoMiBAddressMask) | (virt & ((1ull << 21) - 1));
 
-        return (ptEntry & ~0xFFFULL) | pageOffset(virt);
+        QC::u64* pt = phys_to_virt<QC::u64>(pdEntry & kPhysicalAddressMask);
+        const QC::u64 pageEntry = pt[ptIndex(virt)];
+        if ((pageEntry & kPresent) == 0)
+            return 0;
+        return (pageEntry & kPhysicalAddressMask) | pageOffset(virt);
     }
 
     PageFlags VMM::getFlags(QC::VirtAddr virt) const
     {
-        // TODO: Implement flag retrieval
-        return PageFlags::None;
+        return getFlagsInAddressSpace(currentAddressSpace(), virt);
+    }
+
+    PageFlags VMM::getFlagsInAddressSpace(QC::PhysAddr pml4Physical,
+                                          QC::VirtAddr virt) const
+    {
+        if (!m_initialized || pml4Physical == 0 ||
+            (pml4Physical & (PAGE_SIZE - 1)) != 0 || !isCanonical(virt))
+            return PageFlags::None;
+
+        QC::u64* pml4 = phys_to_virt<QC::u64>(pml4Physical);
+        const QC::u64 pml4Entry = pml4[pml4Index(virt)];
+        if ((pml4Entry & kPresent) == 0 || (pml4Entry & kLarge) != 0)
+            return PageFlags::None;
+        QC::u64* pdpt = phys_to_virt<QC::u64>(pml4Entry & kPhysicalAddressMask);
+        const QC::u64 pdptEntry = pdpt[pdptIndex(virt)];
+        if ((pdptEntry & kPresent) == 0)
+            return PageFlags::None;
+        if ((pdptEntry & kLarge) != 0)
+            return static_cast<PageFlags>(pdptEntry & ~kOneGiBAddressMask);
+        QC::u64* pd = phys_to_virt<QC::u64>(pdptEntry & kPhysicalAddressMask);
+        const QC::u64 pdEntry = pd[pdIndex(virt)];
+        if ((pdEntry & kPresent) == 0)
+            return PageFlags::None;
+        if ((pdEntry & kLarge) != 0)
+            return static_cast<PageFlags>(pdEntry & ~kTwoMiBAddressMask);
+        QC::u64* pt = phys_to_virt<QC::u64>(pdEntry & kPhysicalAddressMask);
+        const QC::u64 pageEntry = pt[ptIndex(virt)];
+        if ((pageEntry & kPresent) == 0)
+            return PageFlags::None;
+        return static_cast<PageFlags>(pageEntry & ~kPhysicalAddressMask);
     }
 
     bool VMM::isMapped(QC::VirtAddr virt) const
     {
-        return translate(virt) != 0;
+        return isMappedInAddressSpace(currentAddressSpace(), virt);
+    }
+
+    bool VMM::isMappedInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const
+    {
+        return getFlagsInAddressSpace(pml4, virt) != PageFlags::None;
     }
 
     QC::VirtAddr VMM::allocate(QC::usize size, PageFlags flags)
     {
-        QC::usize pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
-        QC::VirtAddr addr = m_nextVirtualAddress;
-        m_nextVirtualAddress += pages * PAGE_SIZE;
+        QC::usize pages = 0;
+        if (!pageCountForSize(size, pages) ||
+            !canonicalRange(m_nextVirtualAddress, pages))
+            return 0;
 
-        for (QC::usize i = 0; i < pages; ++i)
+        const QC::VirtAddr address = m_nextVirtualAddress;
+        const QC::PhysAddr pml4 = currentAddressSpace();
+        QC::usize allocatedPages = 0;
+        for (; allocatedPages < pages; ++allocatedPages)
         {
-            QC::PhysAddr phys = PMM::instance().allocatePage();
-            if (phys == 0)
+            const QC::PhysAddr physical = PMM::instance().allocatePage();
+            if (physical == 0)
+                break;
+
+            const QC::VirtAddr virtualPage = address + allocatedPages * PAGE_SIZE;
+            const QC::Status status = mapInAddressSpace(pml4, virtualPage, physical, flags);
+            if (status != QC::Status::Success)
             {
-                // Rollback
-                for (QC::usize j = 0; j < i; ++j)
-                {
-                    QC::PhysAddr p = translate(addr + j * PAGE_SIZE);
-                    unmap(addr + j * PAGE_SIZE);
-                    PMM::instance().freePage(p);
-                }
-                return 0;
+                PMM::instance().freePage(physical);
+                break;
             }
-            map(addr + i * PAGE_SIZE, phys, flags);
         }
 
-        return addr;
+        if (allocatedPages != pages)
+        {
+            for (QC::usize i = 0; i < allocatedPages; ++i)
+            {
+                const QC::VirtAddr virtualPage = address + i * PAGE_SIZE;
+                const QC::PhysAddr physical = translateInAddressSpace(pml4, virtualPage);
+                (void)unmapInAddressSpace(pml4, virtualPage);
+                PMM::instance().freePage(physical);
+            }
+            return 0;
+        }
+
+        for (QC::usize i = 0; i < pages; ++i)
+            invalidatePage(address + i * PAGE_SIZE);
+        m_nextVirtualAddress += pages * PAGE_SIZE;
+        return address;
     }
 
     void VMM::free(QC::VirtAddr addr, QC::usize size)
     {
-        QC::usize pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+        QC::usize pages = 0;
+        if (!pageCountForSize(size, pages) ||
+            (addr & (PAGE_SIZE - 1)) != 0 || !canonicalRange(addr, pages))
+            return;
 
+        const QC::PhysAddr pml4 = currentAddressSpace();
         for (QC::usize i = 0; i < pages; ++i)
         {
-            QC::PhysAddr phys = translate(addr + i * PAGE_SIZE);
-            if (phys)
+            const QC::VirtAddr virtualPage = addr + i * PAGE_SIZE;
+            const QC::PhysAddr physical = translateInAddressSpace(pml4, virtualPage);
+            if (physical != 0 && unmapInAddressSpace(pml4, virtualPage) == QC::Status::Success)
             {
-                unmap(addr + i * PAGE_SIZE);
-                PMM::instance().freePage(phys);
+                invalidatePage(virtualPage);
+                PMM::instance().freePage(physical & kPhysicalAddressMask);
             }
         }
     }
 
-    QC::u64 *VMM::getOrCreateTable(QC::u64 *parent, QC::usize index)
+    QC::u64* VMM::getOrCreateTable(QC::u64* parent, QC::usize index,
+                                    bool user, bool writable, QC::Status& status)
     {
-        QC_LOG_DEBUG("QKMemVMM", "getOrCreateTable: parent=0x%lx index=%lu",
-                     reinterpret_cast<QC::VirtAddr>(parent), index);
-
         QC::u64 entry = parent[index];
-        QC_LOG_DEBUG("QKMemVMM", "Entry value: 0x%lx", entry);
-
-        if (entry & 1)
+        if ((entry & kPresent) != 0)
         {
-            QC_LOG_DEBUG("QKMemVMM", "Found existing table");
-            return phys_to_virt<QC::u64>(entry & ~0xFFFULL);
+            if ((entry & kLarge) != 0)
+            {
+                status = QC::Status::NotSupported;
+                return nullptr;
+            }
+            if (user)
+                entry |= kUser;
+            if (writable)
+                entry |= kWritable;
+            parent[index] = entry;
+            status = QC::Status::Success;
+            return phys_to_virt<QC::u64>(entry & kPhysicalAddressMask);
         }
 
-        QC::PhysAddr newTable = allocatePageTablePage();
-        if (newTable == 0)
+        const QC::PhysAddr newTablePhysical = PMM::instance().allocatePage();
+        if (newTablePhysical == 0)
         {
-            QC_LOG_ERROR("QKMemVMM", "Failed to allocate page table");
+            status = QC::Status::OutOfMemory;
             return nullptr;
         }
 
-        QC_LOG_DEBUG("QKMemVMM", "Allocated page table at phys=0x%lx", newTable);
+        QC::u64* newTable = phys_to_virt<QC::u64>(newTablePhysical);
+        QC::String::memset(newTable, 0, PAGE_SIZE);
+        parent[index] = newTablePhysical | kPresent | kWritable |
+                        (user ? kUser : 0);
+        status = QC::Status::Success;
+        return newTable;
+    }
 
-        // Zero out the new page table using HHDM offset directly
-        QC::u64 hhdm = getHHDMOffset();
-        QC::u8 *virtAddr = reinterpret_cast<QC::u8 *>(newTable + hhdm);
-        QC_LOG_DEBUG("QKMemVMM", "Virtual addr for zeroing: 0x%lx", reinterpret_cast<QC::VirtAddr>(virtAddr));
-
-        for (QC::usize i = 0; i < PAGE_SIZE; ++i)
+    QC::u64* VMM::getExistingTable(QC::u64* parent, QC::usize index,
+                                    QC::Status& status) const
+    {
+        const QC::u64 entry = parent[index];
+        if ((entry & kPresent) == 0)
         {
-            virtAddr[i] = 0;
+            status = QC::Status::NotFound;
+            return nullptr;
         }
-
-        parent[index] = newTable | 0x03; // Present + Writable
-
-        return reinterpret_cast<QC::u64 *>(newTable + hhdm);
+        if ((entry & kLarge) != 0)
+        {
+            status = QC::Status::NotSupported;
+            return nullptr;
+        }
+        status = QC::Status::Success;
+        return phys_to_virt<QC::u64>(entry & kPhysicalAddressMask);
     }
 
     void VMM::invalidatePage(QC::VirtAddr addr)
