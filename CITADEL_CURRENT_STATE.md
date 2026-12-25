@@ -204,6 +204,10 @@ Status labels used below:
 - Pre-desktop owner/session gate hardening: **Working** (fail-closed terminal fallback on repeated ambiguous enrollment/unlock restart loops)
 - ACPI shutdown fallback diagnostics: **Working** (ACPI grace timeout/unavailable and legacy fallback-halt paths are emitted as structured boot events)
 
+### Memory Management
+- Physical page allocator (PMM): **Partial** (boot initializes a bitmap from Limine's usable ranges; page zero and reserved ranges are not allocatable; bootloader/ACPI reclaimable ranges remain reserved)
+- User address spaces: **Design/Stub** (VMM code is not initialized or integrated with process execution; CAP segment mapping remains blocked)
+
 ### Storage + Filesystems
 - VFS layer (`QFS::VFS`) + FAT probing/mounting: **Working**
 - System volume `/system` FAT32 mount: **Working** in the known-good QEMU configs

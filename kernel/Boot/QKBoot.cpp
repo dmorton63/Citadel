@@ -36,6 +36,8 @@
 #include "QKTaskManager.h"
 #include "QKScheduler.h"
 #include "QKTime.h"
+#include "QKMemHeap.h"
+#include "QKMemPMM.h"
 #include "QDrvTimer.h"
 
 namespace
@@ -2705,6 +2707,87 @@ namespace QKBoot
     void initializeMemory()
     {
         QK::Boot::Memory::InitFromLimineRequests(g_Req.hhdm, g_Req.kernelAddress, g_Log);
+    }
+
+    void initializePhysicalMemory()
+    {
+        const limine_memmap_response *response =
+            QK::Boot::Limine::GetMemmapResponse(g_Req.memmap);
+        if (!response || !response->entries || response->entry_count == 0 ||
+            response->entry_count > QK::Memory::PMM::MaxMemoryRegions)
+        {
+            if (g_Log)
+                g_Log("PMM: invalid or unsupported Limine memory map\r\n");
+            return;
+        }
+
+        QK::Memory::MemoryRegion regions[QK::Memory::PMM::MaxMemoryRegions]{};
+        QC::usize regionCount = 0;
+        for (QC::u64 i = 0; i < response->entry_count; ++i)
+        {
+            const limine_memmap_entry *entry = response->entries[i];
+            if (!entry)
+            {
+                if (g_Log)
+                    g_Log("PMM: null Limine memory-map entry\r\n");
+                return;
+            }
+
+            QK::Memory::MemoryRegion::Type type = QK::Memory::MemoryRegion::Type::Reserved;
+            switch (entry->type)
+            {
+            case LIMINE_MEMMAP_USABLE:
+                type = QK::Memory::MemoryRegion::Type::Available;
+                break;
+            case LIMINE_MEMMAP_ACPI_RECLAIMABLE:
+                type = QK::Memory::MemoryRegion::Type::ACPI;
+                break;
+            case LIMINE_MEMMAP_ACPI_NVS:
+                type = QK::Memory::MemoryRegion::Type::NVS;
+                break;
+            case LIMINE_MEMMAP_BAD_MEMORY:
+                type = QK::Memory::MemoryRegion::Type::BadMemory;
+                break;
+            case LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE:
+                type = QK::Memory::MemoryRegion::Type::BootloaderReclaimable;
+                break;
+            case LIMINE_MEMMAP_EXECUTABLE_AND_MODULES:
+                type = QK::Memory::MemoryRegion::Type::Kernel;
+                break;
+            default:
+                break;
+            }
+            regions[regionCount++] = {
+                entry->base, static_cast<QC::usize>(entry->length), type
+            };
+        }
+
+        const QC::usize bitmapBytes =
+            QK::Memory::PMM::bitmapBytesRequired(regions, regionCount);
+        if (bitmapBytes == 0)
+        {
+            if (g_Log)
+                g_Log("PMM: no usable physical-memory range\r\n");
+            return;
+        }
+
+        void *bitmapStorage = QK::Memory::Heap::instance().allocate(bitmapBytes);
+        if (!bitmapStorage)
+        {
+            if (g_Log)
+                g_Log("PMM: could not allocate page bitmap\r\n");
+            return;
+        }
+
+        const QC::Status status = QK::Memory::PMM::instance().initialize(
+            regions, regionCount, bitmapStorage, bitmapBytes);
+        if (status != QC::Status::Success)
+        {
+            QK::Memory::Heap::instance().free(bitmapStorage);
+            if (g_Log)
+                g_Log("PMM: initialization failed\r\n");
+            return;
+        }
     }
 
     void initializeDrivers()

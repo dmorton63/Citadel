@@ -262,6 +262,7 @@ extern "C" void kernel_main()
     // (command registry, network stack, UI, etc.) doesn't reboot-loop.
     const auto earlyHeap = QK::Boot::Memory::GetEarlyHeap();
     QK::Memory::Heap::instance().initialize(earlyHeap.Buffer, earlyHeap.Size);
+    QKBoot::initializePhysicalMemory();
 
     QK::Console::initialize(QK::Debug::Serial::WriteMirrored);
     if (hasCmdlineToken(cmdline, "citadel.boottrace"))

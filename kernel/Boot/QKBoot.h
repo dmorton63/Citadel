@@ -82,6 +82,7 @@ namespace QKBoot
 
     // --- Early Boot ---
     void initializeMemory();
+    void initializePhysicalMemory();
     void initializeDrivers();
     void initializeBootPolicyAndGate();
     void initializeGraphics();

@@ -673,6 +673,7 @@ This document is the canonical source for OS hooks and runtime integration requi
 ## **18. Platform Bring-Up Roadmap Addendum**
 
 - CAP0 v0.1 structural validation and section packaging are implemented in `QKernel/Include/QKCapLoader.h` and `tools/cap_pack.py`; `QKernel/Include/QKAppABI.h` defines the app entry context layout. Segment mapping and process launch remain pending.
+- Implement per-process user address spaces (integrate VMM with active kernel mappings and enforce user page permissions) before mapping CAP segments.
 - Implement syscall families (FileSystem + Time first).
 - Implement syscall dispatcher and wrappers from `docs/CITADEL_SYSCALL_ABI_V0_1.md`.
 - Implement runtime adapters for `core.fs` and `core.time`.

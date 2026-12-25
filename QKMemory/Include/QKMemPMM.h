@@ -30,9 +30,14 @@ namespace QK::Memory
     class PMM
     {
     public:
+        static constexpr QC::usize MaxMemoryRegions = 256;
+
         static PMM &instance();
 
-        void initialize(const MemoryRegion *regions, QC::usize count);
+        static QC::usize bitmapBytesRequired(const MemoryRegion *regions, QC::usize count);
+        QC::Status initialize(const MemoryRegion *regions, QC::usize count,
+                              void *bitmapStorage, QC::usize bitmapStorageSize);
+        bool isInitialized() const { return m_bitmap != nullptr; }
 
         // Single page allocation
         QC::PhysAddr allocatePage();
@@ -55,8 +60,7 @@ namespace QK::Memory
         PMM(const PMM &) = delete;
         PMM &operator=(const PMM &) = delete;
 
-        void initializeBitmap();
-        void markRegion(QC::PhysAddr base, QC::usize size, bool used);
+        bool isAllocatablePage(QC::usize page) const;
 
         QC::u8 *m_bitmap;
         QC::usize m_bitmapSize;
@@ -64,6 +68,8 @@ namespace QK::Memory
         QC::usize m_freeMemory;
         QC::usize m_totalPages;
         QC::usize m_freePages;
+        MemoryRegion m_usableRegions[MaxMemoryRegions];
+        QC::usize m_usableRegionCount;
     };
 
 } // namespace QK::Memory

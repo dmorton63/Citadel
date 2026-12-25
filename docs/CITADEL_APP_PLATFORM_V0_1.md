@@ -257,7 +257,7 @@ Suggested CLI shape:
 
 ## 13. MVP Implementation Order
 
-1. CAP0 v0.1 validation and section packaging (implemented); segment mapping remains pending.
+1. CAP0 v0.1 validation and section packaging (implemented); per-process address spaces and segment mapping remain pending.
 2. Process start ABI and `AppContext` handoff.
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.

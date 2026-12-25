@@ -166,3 +166,14 @@ target_include_directories(test_cap_loader PRIVATE
     QKernel/Include
 )
 add_test(NAME cap_loader COMMAND test_cap_loader)
+
+add_executable(test_pmm
+    tools/tests/test_pmm.cpp
+    QKMemory/Src/QKMemPMM.cpp
+    QCCore/Src/QCString.cpp
+)
+target_include_directories(test_pmm PRIVATE
+    QCCore/Include
+    QKMemory/Include
+)
+add_test(NAME pmm COMMAND test_pmm)
