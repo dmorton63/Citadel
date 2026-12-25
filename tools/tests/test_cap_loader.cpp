@@ -2,7 +2,9 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 #include "QKAppABI.h"
 #include "QKCapLoader.h"
@@ -93,8 +95,48 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 3 && std::strcmp(argv[1], "--validate") == 0)
+    {
+        std::ifstream input(argv[2], std::ios::binary | std::ios::ate);
+        if (!input)
+        {
+            std::cerr << "could not open CAP image\n";
+            return 2;
+        }
+        const std::streamoff length = input.tellg();
+        if (length <= 0)
+        {
+            std::cerr << "CAP image is empty or unreadable\n";
+            return 2;
+        }
+        std::vector<QC::u8> bytes(static_cast<std::size_t>(length));
+        input.seekg(0);
+        input.read(reinterpret_cast<char*>(bytes.data()), length);
+        if (!input)
+        {
+            std::cerr << "could not read CAP image\n";
+            return 2;
+        }
+        QK::Cap::Image parsed;
+        const QK::Cap::ValidationError error =
+            QK::Cap::validate(bytes.data(), bytes.size(), parsed);
+        if (error != QK::Cap::ValidationError::None)
+        {
+            std::cerr << "CAP validation failed: "
+                      << static_cast<unsigned>(error) << '\n';
+            return 1;
+        }
+        return 0;
+    }
+
+    if (argc != 1)
+    {
+        std::cerr << "usage: test_cap_loader [--validate image.cap]\n";
+        return 2;
+    }
+
     using QK::Cap::Image;
     using QK::Cap::ValidationError;
 

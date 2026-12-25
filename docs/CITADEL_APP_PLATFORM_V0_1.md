@@ -66,6 +66,23 @@ CAP0 v0.1 defines no import, export, resource, relocation, or signature table.
 The PIE flag means that segment RVAs are base-relative and code is position
 independent; there are no relocation records in this version.
 
+The host-side packer accepts prebuilt sections and emits this format:
+
+```sh
+python3 tools/cap_pack.py \
+  --text build/app.text \
+  --metadata build/app.capmeta \
+  --rodata build/app.rodata \
+  --data build/app.data \
+  --bss-size 4096 \
+  --output build/app.cap
+```
+
+`.text` and `.capmeta` are required; `.rodata`, `.data`, and `.bss` are optional.
+The entry defaults to the first byte of `.text`; `--entry-offset` selects another
+byte within that section. The tool packages sections only; it does not compile,
+relocate, sign, or authenticate the application.
+
 ## 4. Loader Contract
 
 The current validation-only loader checks the CAP0 header, supported flags,
@@ -240,7 +257,7 @@ Suggested CLI shape:
 
 ## 13. MVP Implementation Order
 
-1. CAP0 v0.1 validation (implemented); segment mapping remains pending.
+1. CAP0 v0.1 validation and section packaging (implemented); segment mapping remains pending.
 2. Process start ABI and `AppContext` handoff.
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.
