@@ -222,7 +222,8 @@ Status labels used below:
 
 ### Native App Platform
 - CAP0 v0.1 structural validation: **Partial** (`QK::Cap::validate` checks header/version, segment table, permissions, overlap, entry RVA, and SHA-256 digest; mapping, execution, and publisher authentication are not implemented)
-- Syscall dispatcher and app entry ABI: **Design/Stub** (ABI declarations exist; syscall dispatch currently returns `NotImplemented`)
+- App entry ABI: **Design/Stub** (`QK::App::AppContext` defines the x86-64 v0.1 field layout and entry function type; no launcher populates it yet)
+- Syscall dispatcher: **Design/Stub** (ABI declarations exist; syscall dispatch currently returns `NotImplemented`)
 
 ### CQL / Data Runtime
 - QCQL engine core: **Working** (database create/open/close, table creation, page allocation/I/O, row serialization, primary-key index rebuild/lookup, FK constraint enforcement on insert/update/delete, crash-safety write-barrier via generation counters)

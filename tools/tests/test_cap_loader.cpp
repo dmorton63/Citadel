@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iostream>
 
+#include "QKAppABI.h"
 #include "QKCapLoader.h"
 #include "QCSha256.h"
 
@@ -96,6 +97,9 @@ int main()
 {
     using QK::Cap::Image;
     using QK::Cap::ValidationError;
+
+    static_assert(sizeof(QK::App::EntryPoint) == sizeof(void*));
+    static_assert(sizeof(QK::App::AppContext) == 72);
 
     Image parsed;
     TestImage image = makeValidImage();

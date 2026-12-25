@@ -105,6 +105,14 @@ AppContext includes:
 - `caps_handle: UInt64`
 - `std_in`, `std_out`, `std_err` handles
 
+The kernel representation is `QK::App::AppContext` in
+`QKernel/Include/QKAppABI.h`; field order and offsets are fixed for the x86-64
+ABI (72 bytes total). `argv` and `envv` point to arrays of pointers to
+NUL-terminated strings. `cwd` points to a NUL-terminated string. The capability
+and standard-stream fields are 64-bit handles. This type does not imply that
+these pointers or handles are currently populated by a launcher; process
+creation and app launch remain unimplemented.
+
 ## 6. System Call Surface (Kernel ABI)
 
 Apps should call stdlib APIs first. Syscalls are for runtime and advanced native apps.
