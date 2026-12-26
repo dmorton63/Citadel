@@ -24,6 +24,7 @@
 #include "Boot/TPM/QKBootTPMSecureStore.h"
 
 #include "QCJson.h"
+#include "QCLogger.h"
 #include "QCString.h"
 
 #include "QKBootLog.h"
@@ -66,6 +67,10 @@ namespace
         volatile QC::u64 schedulerHookKicks = 0;
         volatile QC::u64 schedulerTaskTurns[3] = {};
         volatile QC::u64 schedulerTaskWakeups = 0;
+        volatile QC::u32 entryStackChecks = 0;
+        volatile QC::u32 entryStackFailures = 0;
+        volatile QC::u32 idleEntryStackChecked = 0;
+        volatile QC::u32 idleEntryStackFailure = 0;
         volatile QC::u64 selfTestSpins[2] = {};
         volatile QC::u32 workerIdle = 0;
         volatile QC::u64 workItemsCompleted = 0;
@@ -436,6 +441,41 @@ namespace
             __atomic_store_n(&g_SmpSelfTestActive, 0u, __ATOMIC_RELEASE);
     }
 
+    static bool ReadCurrentTssStack(QC::VirtAddr &stack)
+    {
+        QArch::GDTPointer gdtr{};
+        QC::u16 selector = 0;
+        asm volatile("sgdt %0" : "=m"(gdtr));
+        asm volatile("str %0" : "=r"(selector));
+        if (selector != QArch::GDT::TSS_SELECTOR ||
+            gdtr.limit < selector + sizeof(QArch::GDTEntry64) - 1)
+            return false;
+        const auto *entry = reinterpret_cast<const QArch::GDTEntry64 *>(gdtr.base + selector);
+        const QC::u64 base = static_cast<QC::u64>(entry->baseLow) |
+                             (static_cast<QC::u64>(entry->baseMiddle) << 16) |
+                             (static_cast<QC::u64>(entry->baseHigh) << 24) |
+                             (static_cast<QC::u64>(entry->baseUpper) << 32);
+        if (base == 0)
+            return false;
+        const auto *tss = reinterpret_cast<const volatile QArch::TSS *>(base);
+        stack = tss->rsp0;
+        return true;
+    }
+
+    static void CheckSmpEntryStack(ApBootSlot &slot)
+    {
+        QK::Task *task = QK::TaskManager::instance().getCurrentTask(slot.cpuIndex);
+        QC::VirtAddr stack = 0;
+        const bool valid = task && task->kernelStackTop() != 0 &&
+                           ReadCurrentTssStack(stack) && stack == task->kernelStackTop();
+        __atomic_fetch_add(&slot.entryStackChecks, 1u, __ATOMIC_RELAXED);
+        if (!valid)
+        {
+            __atomic_fetch_add(&slot.entryStackFailures, 1u, __ATOMIC_RELAXED);
+            QC_LOG_ERROR("SmpSelfTest", "Incorrect TSS entry stack on CPU %u", slot.cpuIndex);
+        }
+    }
+
     // Spinners 0 and 1 never yield; each passes only after observing the other advance
     // while it is still spinning, which requires timer preemption in both directions.
     static void RunSmpSelfTestTask(void *argument)
@@ -445,11 +485,13 @@ namespace
             return;
 
         ApBootSlot &slot = *task->slot;
+        CheckSmpEntryStack(slot);
         if (task->taskIndex == 2)
         {
             __atomic_store_n(&slot.schedulerTaskTurns[2], 1ull, __ATOMIC_RELAXED);
             if (QK::TaskManager::instance().sleep(5, slot.cpuIndex))
                 __atomic_fetch_add(&slot.schedulerTaskWakeups, 1ull, __ATOMIC_RELAXED);
+            CheckSmpEntryStack(slot);
             FinishSmpSelfTestTask();
             return;
         }
@@ -473,6 +515,7 @@ namespace
                 break;
             QC::pause();
         }
+        CheckSmpEntryStack(slot);
         FinishSmpSelfTestTask();
     }
 
@@ -494,6 +537,8 @@ namespace
                 for (QC::u32 taskIndex = 0; taskIndex < kSmpSelfTestTaskCount; ++taskIndex)
                     slot->schedulerTaskTurns[taskIndex] = 0;
                 slot->schedulerTaskWakeups = 0;
+                slot->idleEntryStackChecked = 0;
+                slot->idleEntryStackFailure = 0;
                 slot->selfTestSpins[0] = 0;
                 slot->selfTestSpins[1] = 0;
                 slot->workItemsCompleted = 0;
@@ -541,6 +586,18 @@ namespace
                 if (__atomic_load_n(&g_SmpSchedulerReady, __ATOMIC_ACQUIRE) != 0)
                 {
                     QK::Scheduler::instance().schedule(slot->cpuIndex);
+                    if (__atomic_load_n(&slot->idleEntryStackChecked, __ATOMIC_ACQUIRE) == 0 &&
+                        QK::TaskManager::instance().getCurrentTaskId(slot->cpuIndex) == 0)
+                    {
+                        QC::VirtAddr stack = 0;
+                        if (!ReadCurrentTssStack(stack) || stack != 0)
+                        {
+                            __atomic_store_n(&slot->idleEntryStackFailure, 1u, __ATOMIC_RELAXED);
+                            QC_LOG_ERROR("SmpSelfTest", "Incorrect idle TSS entry stack on CPU %u",
+                                         slot->cpuIndex);
+                        }
+                        __atomic_store_n(&slot->idleEntryStackChecked, 1u, __ATOMIC_RELEASE);
+                    }
                     // No ready task: sleep until the next local timer tick re-runs the scheduler.
                     if (localTimerEnabled)
                         asm volatile("sti; hlt" ::: "memory");
@@ -2604,6 +2661,8 @@ namespace QKBoot
             for (QC::u32 taskIndex = 0; taskIndex < kSmpSelfTestTaskCount; ++taskIndex)
                 __atomic_store_n(&slot.schedulerTaskTurns[taskIndex], 0ull, __ATOMIC_RELAXED);
             __atomic_store_n(&slot.schedulerTaskWakeups, 0ull, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot.entryStackChecks, 0u, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot.entryStackFailures, 0u, __ATOMIC_RELAXED);
             __atomic_store_n(&slot.selfTestSpins[0], 0ull, __ATOMIC_RELAXED);
             __atomic_store_n(&slot.selfTestSpins[1], 0ull, __ATOMIC_RELEASE);
         }
@@ -2669,7 +2728,12 @@ namespace QKBoot
             if (__atomic_load_n(&slot.schedulerTaskTurns[0], __ATOMIC_ACQUIRE) != 0 &&
                 __atomic_load_n(&slot.schedulerTaskTurns[1], __ATOMIC_ACQUIRE) != 0 &&
                 __atomic_load_n(&slot.schedulerTaskTurns[2], __ATOMIC_ACQUIRE) != 0 &&
-                __atomic_load_n(&slot.schedulerTaskWakeups, __ATOMIC_ACQUIRE) != 0)
+                __atomic_load_n(&slot.schedulerTaskWakeups, __ATOMIC_ACQUIRE) != 0 &&
+                __atomic_load_n(&slot.entryStackChecks, __ATOMIC_ACQUIRE) ==
+                    kSmpSelfTestTaskCount * 2 &&
+                __atomic_load_n(&slot.entryStackFailures, __ATOMIC_ACQUIRE) == 0 &&
+                __atomic_load_n(&slot.idleEntryStackChecked, __ATOMIC_ACQUIRE) != 0 &&
+                __atomic_load_n(&slot.idleEntryStackFailure, __ATOMIC_RELAXED) == 0)
                 ++out.passedAps;
         }
         return true;

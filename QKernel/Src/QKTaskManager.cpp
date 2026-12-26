@@ -103,8 +103,7 @@ namespace QK
         task.stackBase = reinterpret_cast<QC::VirtAddr>(stack);
         QC::String::strncpy(task.name, name ? name : "task", sizeof(task.name) - 1);
 
-        const QC::uptr stackTop =
-            (reinterpret_cast<QC::uptr>(stack) + task.stackSize) & ~static_cast<QC::uptr>(0xF);
+        const QC::uptr stackTop = task.kernelStackTop();
         task.context.rsp = stackTop - sizeof(QC::u64);
         *reinterpret_cast<QC::u64 *>(task.context.rsp) = 0;
         task.context.rip = reinterpret_cast<QC::u64>(&TaskManager::taskBootstrap);

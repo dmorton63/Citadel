@@ -151,8 +151,11 @@ launcher, general fault handling, or a production syscall entry point;
 `Process.Self` still returns NotImplemented.
 The BSP uses logical CPU index 0 and APs use distinct indices starting at 1,
 independent of firmware processor IDs. Invalid topology or more than 255 APs
-disables AP startup. Per-process kernel-stack management and SMP-safe user-mode
-entry remain pending.
+disables AP startup. The kernel-task scheduler updates each CPU's TSS entry
+stack to the selected task's kernel stack and clears it when switching to idle.
+The SMP self-test checks the loaded TSS before and after task resumption and
+verifies that it was cleared on return to idle.
+User-process scheduling and SMP-safe user-mode entry remain pending.
 To run it, configure the build with `cmake -S . -B build -DCITADEL_RING3_SMOKE=ON`,
 run `./build.sh`, then `python3 tools/ring3_qemu_smoke.py`. Disable the flag and
 rebuild afterward for a normal image.

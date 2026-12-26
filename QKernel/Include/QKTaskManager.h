@@ -61,6 +61,11 @@ namespace QK
         QC::VirtAddr stackBase;
         QC::usize stackSize;
         QC::u64 sleepUntil;
+
+        QC::VirtAddr kernelStackTop() const
+        {
+            return stackBase ? (stackBase + stackSize) & ~static_cast<QC::VirtAddr>(0xf) : 0;
+        }
     };
 
     struct TaskInfo

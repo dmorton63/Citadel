@@ -3,6 +3,7 @@
 
 #include "QKScheduler.h"
 #include "QKTime.h"
+#include "QArchGDT.h"
 #include "QCLogger.h"
 
 extern "C" void QArchSwitchTaskContext(
@@ -10,6 +11,19 @@ extern "C" void QArchSwitchTaskContext(
 
 namespace QK
 {
+    namespace
+    {
+        void setEntryStack(QC::u32 cpuIndex, const Task *task)
+        {
+            const QC::VirtAddr stack = task ? task->kernelStackTop() : 0;
+            if ((task && stack == 0) || !QArch::GDT::instance().setKernelStack(stack, cpuIndex))
+            {
+                QC_LOG_FATAL("QKSched", "Cannot set entry stack for CPU %u", cpuIndex);
+                for (;;)
+                    asm volatile("cli; hlt" ::: "memory");
+            }
+        }
+    }
 
     Scheduler &Scheduler::instance()
     {
@@ -84,6 +98,7 @@ namespace QK
         {
             if (current)
             {
+                setEntryStack(cpuIndex, nullptr);
                 manager.setCurrentTaskId(cpuIndex, 0);
                 contextSwitch(&current->context, &m_idleContexts[cpuIndex], savedFlags);
                 return;
@@ -99,6 +114,7 @@ namespace QK
             return;
         }
 
+        setEntryStack(cpuIndex, next);
         manager.setTaskState(nextId, TaskState::Running);
         manager.setCurrentTaskId(cpuIndex, nextId);
         if (nextId != currentId)
