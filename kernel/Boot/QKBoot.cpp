@@ -42,6 +42,10 @@
 #include "QKMemVMM.h"
 #include "QDrvTimer.h"
 
+#ifdef CITADEL_RING3_SMOKE
+extern bool QKBootRunRing3Smoke();
+#endif
+
 namespace
 {
     QKBoot::FLogFn g_Log = nullptr;
@@ -2876,6 +2880,21 @@ namespace QKBoot
         }
 
         QK::Boot::Arch::InitCpuGdtIdtAndInterrupts(g_Log);
+
+#ifdef CITADEL_RING3_SMOKE
+        for (QC::u32 run = 0; run < 2; ++run)
+        {
+            if (!QKBootRunRing3Smoke())
+            {
+                if (g_Log)
+                    g_Log("Ring3 smoke: FAIL\r\n");
+                for (;;)
+                    asm volatile("cli; hlt" ::: "memory");
+            }
+            if (g_Log)
+                g_Log("Ring3 smoke: PASS\r\n");
+        }
+#endif
 
         if (!g_SmpEnabled)
         {

@@ -239,6 +239,7 @@ isr_common_stub:
     push r14
     push r15
 
+    cld
     ; Preserve SIMD/FPU state while C dispatch and scheduling run.
     mov rdi, rsp
     sub rsp, 528
@@ -293,6 +294,7 @@ irq_common_stub:
     push r14
     push r15
 
+    cld
     ; Preserve SIMD/FPU state while C dispatch and scheduling run.
     mov rdi, rsp
     sub rsp, 528

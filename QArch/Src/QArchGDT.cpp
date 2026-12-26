@@ -96,7 +96,7 @@ namespace QArch
 
     bool GDT::setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex)
     {
-        if (cpuIndex >= MAX_CPUS || !m_cpus[cpuIndex].initialized || stack == 0)
+        if (cpuIndex >= MAX_CPUS || !m_cpus[cpuIndex].initialized)
         {
             QC_LOG_ERROR("QArchGDT", "Cannot set kernel stack for CPU %u", cpuIndex);
             return false;

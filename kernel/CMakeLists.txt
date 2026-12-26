@@ -42,6 +42,11 @@ add_executable(citadel_kernel
 # Add assembly with custom compile flags
 set_source_files_properties(QKBoot.asm PROPERTIES LANGUAGE ASM_NASM)
 target_sources(citadel_kernel PRIVATE QKBoot.asm)
+if(CITADEL_RING3_SMOKE)
+    target_sources(citadel_kernel PRIVATE Boot/Arch/QKBootRing3Smoke.cpp Boot/Arch/QKBootRing3Smoke.asm)
+    set_source_files_properties(Boot/Arch/QKBootRing3Smoke.asm PROPERTIES LANGUAGE ASM_NASM)
+    target_compile_definitions(citadel_kernel PRIVATE CITADEL_RING3_SMOKE=1)
+endif()
 
 target_include_directories(citadel_kernel PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

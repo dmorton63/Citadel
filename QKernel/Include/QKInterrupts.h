@@ -41,10 +41,15 @@ namespace QK
     struct InterruptFrame
     {
         QC::u64 r15, r14, r13, r12, r11, r10, r9, r8;
-        QC::u64 rdi, rsi, rbp, rbx, rdx, rcx, rax;
+        QC::u64 rbp, rdi, rsi, rdx, rcx, rbx, rax;
         QC::u64 vector, errorCode;
         QC::u64 rip, cs, rflags, rsp, ss;
     };
+
+    static_assert(offsetof(InterruptFrame, rbp) == 64);
+    static_assert(offsetof(InterruptFrame, rbx) == 104);
+    static_assert(offsetof(InterruptFrame, vector) == 120);
+    static_assert(offsetof(InterruptFrame, rip) == 136);
 
     using InterruptHandler = void (*)(InterruptFrame *frame);
 

@@ -59,6 +59,7 @@ namespace QArch
         bool initialize(QC::u32 cpuIndex = 0);
         bool load(QC::u32 cpuIndex = 0);
 
+        // A zero stack clears RSP0; install a valid stack before entering user mode.
         bool setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex = 0);
 
         // Segment selectors
