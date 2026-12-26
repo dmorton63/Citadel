@@ -146,7 +146,7 @@ Operator note:
 
 - The current real-hardware path is centered on `/system` persistence plus explicit operator review of the disk inventory before destructive format operations.
 - In QEMU, start with `./run.sh --system-vol` to attach a separate system disk. Run `sysdisks` and select that disk, not the `QFS_SHARED` disk; never force-format a disk containing data you need.
-- `sysformat` may automatically retry with a forced format when an existing system volume fails payload verification, even without the `force` argument. Use it only on a disk whose contents can be erased.
+- Without `force`, `sysformat` does not reformat an existing filesystem if payload verification fails. Review the disk and preserve any needed data before explicitly selecting `force`.
 - The boot path already falls back to `INSTALLER` mode when `/system` is unavailable and security enforcement is active.
 
 Operator output contract for installer v1 (2026-06-13):

@@ -148,26 +148,6 @@ namespace QK
                 return word[len] == '\0';
             }
 
-            static bool containsText(const char *text, const char *needle)
-            {
-                if (!text || !needle)
-                    return false;
-
-                const QC::usize textLen = QC::String::strlen(text);
-                const QC::usize needleLen = QC::String::strlen(needle);
-                if (needleLen == 0)
-                    return true;
-                if (textLen < needleLen)
-                    return false;
-
-                for (QC::usize i = 0; i + needleLen <= textLen; ++i)
-                {
-                    if (QC::String::memcmp(text + i, needle, needleLen) == 0)
-                        return true;
-                }
-                return false;
-            }
-
             static bool isUsbSourceKind(const char *sourceKind)
             {
                 if (!sourceKind || sourceKind[0] == '\0')
@@ -957,11 +937,8 @@ namespace QK
                 return ok;
             }
 
-            static bool deployInstallerPayload(const QC::Cmd::Context &ctx, char *outFailureDetail, QC::usize outFailureDetailCap)
+            static bool deployInstallerPayload(const QC::Cmd::Context &ctx)
             {
-                if (outFailureDetail && outFailureDetailCap > 0)
-                    outFailureDetail[0] = '\0';
-
                 writeInstallerStage(ctx, "copy_payload", "begin");
 
                 static const char *kRequiredScaffoldDirs[] = {
@@ -985,7 +962,6 @@ namespace QK
                 {
                     if (!ensureDirectoryExists(kRequiredScaffoldDirs[i]))
                     {
-                        setCopyError(outFailureDetail, outFailureDetailCap, "create_dir_failed", nullptr, kRequiredScaffoldDirs[i]);
                         char line[200];
                         QC::usize pos = 0;
                         QC::String::memset(line, 0, sizeof(line));
@@ -1015,7 +991,6 @@ namespace QK
 
                     if (!isPathOfType(kCopyMaps[i].src, QFS::FileType::Directory))
                     {
-                        setCopyError(outFailureDetail, outFailureDetailCap, "missing_source_dir", kCopyMaps[i].src, nullptr);
                         char line[220];
                         QC::usize pos = 0;
                         QC::String::memset(line, 0, sizeof(line));
@@ -1029,7 +1004,6 @@ namespace QK
                     {
                         if (!ensureDirectoryExists(kCopyMaps[i].dst))
                         {
-                            setCopyError(outFailureDetail, outFailureDetailCap, "ensure_dst_dir_failed", kCopyMaps[i].src, kCopyMaps[i].dst);
                             char line[280];
                             QC::usize pos = 0;
                             QC::String::memset(line, 0, sizeof(line));
@@ -1044,7 +1018,6 @@ namespace QK
                         if (!writeSmallTextFile("/system/wall/README.TXT",
                                                 "Wall assets deferred during installer bootstrap.\n"))
                         {
-                            setCopyError(outFailureDetail, outFailureDetailCap, "write_wall_placeholder_failed", kCopyMaps[i].src, "/system/wall/README.TXT");
                             char line[300];
                             QC::usize pos = 0;
                             QC::String::memset(line, 0, sizeof(line));
@@ -1072,7 +1045,6 @@ namespace QK
                         if (!ensureDirectoryExists(kCopyMaps[i].dst) ||
                             !ensureDirectoryExists("/system/fonts/static"))
                         {
-                            setCopyError(outFailureDetail, outFailureDetailCap, "ensure_font_dirs_failed", kCopyMaps[i].src, kCopyMaps[i].dst);
                             char line[280];
                             QC::usize pos = 0;
                             QC::String::memset(line, 0, sizeof(line));
@@ -1089,7 +1061,6 @@ namespace QK
                             !writeSmallTextFile("/system/fonts/static/PLACEHOLDER.TXT",
                                                 "Placeholder to satisfy installer verification.\n"))
                         {
-                            setCopyError(outFailureDetail, outFailureDetailCap, "write_font_placeholder_failed", kCopyMaps[i].src, "/system/fonts/static/PLACEHOLDER.TXT");
                             char line[320];
                             QC::usize pos = 0;
                             QC::String::memset(line, 0, sizeof(line));
@@ -1114,8 +1085,6 @@ namespace QK
 
                     if (!copyDirectoryRecursive(kCopyMaps[i].src, kCopyMaps[i].dst, copiedFiles, copiedBytes, copyError, sizeof(copyError)))
                     {
-                        if (copyError[0] != '\0')
-                            setCopyError(outFailureDetail, outFailureDetailCap, copyError, nullptr, nullptr);
                         char line[300];
                         QC::usize pos = 0;
                         QC::String::memset(line, 0, sizeof(line));
@@ -1171,7 +1140,6 @@ namespace QK
 
                     if (!normalized)
                     {
-                        setCopyError(outFailureDetail, outFailureDetailCap, "normalize_desktop_cml_failed", "/system/ui/desktop.cml", "/system/ui/DESKTOP.CML");
                         char line[320];
                         QC::usize pos = 0;
                         QC::String::memset(line, 0, sizeof(line));
@@ -1692,7 +1660,7 @@ namespace QK
                 };
 
                 writeInstallerStage(ctx, "format", "begin");
-                QC::Status st = formatSelectedDisk(force);
+                const QC::Status st = formatSelectedDisk(force);
                 if (st == QC::Status::Busy)
                 {
                     ctx.writeLine("sysformat: already partitioned/formatted; attempting mount");
@@ -1717,85 +1685,21 @@ namespace QK
                     writeInstallerStage(ctx, "format", "success");
                 }
 
-                bool mounted = probeAndMountSystem();
-
+                const bool mounted = probeAndMountSystem();
                 bool payloadOk = false;
-                bool copyOk = false;
-                bool needsForcedRetry = false;
-                const char *retryReason = nullptr;
-                char copyFailureDetail[224];
-                QC::String::memset(copyFailureDetail, 0, sizeof(copyFailureDetail));
                 if (mounted)
                 {
-                    // If we're reusing an already-formatted system volume, first check whether
-                    // installer payload is already complete. If not, jump directly to forced
-                    // reformat instead of attempting a potentially long copy on stale media.
                     if (st == QC::Status::Busy && !force)
                     {
                         ctx.writeLine("sysformat: existing filesystem detected; preflight verifying payload");
                         payloadOk = verifyInstallerPayload(ctx);
                         if (!payloadOk)
-                        {
-                            needsForcedRetry = true;
-                            retryReason = "preflight_verify_failed";
-                        }
+                            ctx.writeLine("sysformat: existing filesystem not reformatted; force will erase disk data");
                     }
-
-                    if (!payloadOk && !needsForcedRetry)
+                    else
                     {
-                        copyOk = deployInstallerPayload(ctx, copyFailureDetail, sizeof(copyFailureDetail));
+                        const bool copyOk = deployInstallerPayload(ctx);
                         payloadOk = copyOk && verifyInstallerPayload(ctx);
-                    }
-                }
-
-                // If we reused an existing formatted volume and hit a payload write failure,
-                // retry once with forced reformat to recover from stale/corrupt allocation state.
-                if (mounted && !payloadOk && st == QC::Status::Busy && !force && !copyOk &&
-                    containsText(copyFailureDetail, "write_dst_failed"))
-                {
-                    needsForcedRetry = true;
-                    retryReason = "copy_payload_write_failure";
-                }
-
-                if (mounted && !payloadOk && needsForcedRetry)
-                {
-                    char retryLine[200];
-                    QC::usize retryPos = 0;
-                    QC::String::memset(retryLine, 0, sizeof(retryLine));
-                    appendText(retryLine, sizeof(retryLine), retryPos, "installer: stage=format status=retry mode=force reason=");
-                    appendText(retryLine, sizeof(retryLine), retryPos, retryReason ? retryReason : "unspecified");
-                    writeInstallerLine(ctx, retryLine);
-                    ctx.writeLine("sysformat: retrying with forced format");
-
-                    const QC::Status unmountSt = QFS::VolumeManager::instance().unmountVolume("QFS_SYSTEM");
-                    if (unmountSt == QC::Status::Success)
-                    {
-                        ctx.writeLine("sysformat: /system unmounted for forced format retry");
-                    }
-                    else
-                    {
-                        writeStatusLine(ctx, "sysformat: pre-retry unmount status=", unmountSt);
-                    }
-
-                    writeInstallerStage(ctx, "format", "begin");
-                    st = formatSelectedDisk(true);
-                    if (st == QC::Status::Success)
-                    {
-                        ctx.writeLine("sysformat: forced format ok");
-                        writeInstallerStage(ctx, "format", "success");
-                        mounted = probeAndMountSystem();
-                        copyOk = false;
-                        payloadOk = false;
-                        QC::String::memset(copyFailureDetail, 0, sizeof(copyFailureDetail));
-                        if (mounted)
-                        {
-                            copyOk = deployInstallerPayload(ctx, copyFailureDetail, sizeof(copyFailureDetail));
-                            payloadOk = copyOk && verifyInstallerPayload(ctx);
-                        }
-                    }
-                    else
-                    {
-                        writeStatusLine(ctx, "sysformat: forced retry failed status=", st);
                     }
                 }
 
@@ -1806,9 +1710,11 @@ namespace QK
                 else
                 {
                     if (!mounted)
-                        writeInstallerLine(ctx, "installer: stage=complete status=failure failed_stage=probe_mount recovery=sysmount|sysformat force");
+                        writeInstallerLine(ctx, "installer: stage=complete status=failure failed_stage=probe_mount recovery=sysmount|sysdisks");
+                    else if (st == QC::Status::Busy && !force)
+                        writeInstallerLine(ctx, "installer: stage=complete status=failure failed_stage=verify_payload recovery=sysverify|sysdisks");
                     else
-                        writeInstallerLine(ctx, "installer: stage=complete status=failure failed_stage=copy_or_verify_payload recovery=sysmount|sysformat force");
+                        writeInstallerLine(ctx, "installer: stage=complete status=failure failed_stage=copy_or_verify_payload recovery=sysmount|sysverify");
                 }
 
                 return true;
