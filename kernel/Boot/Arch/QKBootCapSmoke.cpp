@@ -84,9 +84,9 @@ namespace
         if (trampolineSize > PAGE_SIZE)
             return false;
         QC::String::memcpy(phys_to_virt<void>(trampolineFrame), QKCapSmokeTrampoline, trampolineSize);
-        if (!QK::App::hasExecutableEntryAndReturn(image))
+        if (!QK::App::hasExecutableEntryAndReturn(image) || !QK::App::hasUnmappedStackGuard(image))
         {
-            QC_LOG_ERROR("CapSmoke", "Diagnostic entry or return address is not executable");
+            QC_LOG_ERROR("CapSmoke", "Diagnostic entry, return address, or stack guard is invalid");
             return false;
         }
         QK::App::AppContext copiedContext{};

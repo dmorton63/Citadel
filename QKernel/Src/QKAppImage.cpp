@@ -66,6 +66,13 @@ namespace QK::App
                                            Memory::PageFlags::Present | Memory::PageFlags::User |
                                                Memory::PageFlags::Writable |
                                                Memory::PageFlags::NoExecute);
+        if (status == QC::Status::Success)
+        {
+            const QC::VirtAddr guard = layout.stackPage - Memory::PAGE_SIZE;
+            if (vmm.isMappedInAddressSpace(out.addressSpace(), guard) ||
+                (layout.returnAddress >= guard && layout.returnAddress < layout.stackPage))
+                status = QC::Status::InvalidParam;
+        }
         if (status != QC::Status::Success)
         {
             const QC::Status cleanup = releaseImage(out);
@@ -93,5 +100,17 @@ namespace QK::App
                returnAddress == image.m_returnAddress &&
                vmm.isUserExecutableInAddressSpace(image.addressSpace(), image.entry()) &&
                vmm.isUserExecutableInAddressSpace(image.addressSpace(), returnAddress);
+    }
+
+    bool hasUnmappedStackGuard(const PreparedImage& image)
+    {
+        if (!image.addressSpace() || !image.initialStack())
+            return false;
+        const QC::VirtAddr stackPage =
+            image.initialStack() & ~(static_cast<QC::VirtAddr>(Memory::PAGE_SIZE) - 1);
+        if (stackPage < Memory::PAGE_SIZE)
+            return false;
+        return !Memory::VMM::instance().isMappedInAddressSpace(
+            image.addressSpace(), stackPage - Memory::PAGE_SIZE);
     }
 }

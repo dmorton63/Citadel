@@ -293,12 +293,14 @@ int main(int argc, char** argv)
     const QK::App::ContextInput input{1, args, 1, environment, "/"};
     const QK::App::ImageLayout layout{kBias, 0x406000, 0x408000, 0x408ff0, 0x405000};
     QK::App::PreparedImage prepared;
+    assert(!QK::App::hasUnmappedStackGuard(prepared));
     assert(QK::App::prepareImage(package.data(), package.size(), layout, input,
                                  frames, 3, prepared) == QC::Status::Success);
     assert(prepared.addressSpace() != 0 && prepared.entry() == kBias + 0x1003);
     assert(prepared.imageFrameCount() == 3 && prepared.context() == layout.context);
     assert(prepared.initialStack() == layout.stackTop - sizeof(QC::u64));
     assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(QK::App::hasUnmappedStackGuard(prepared));
     assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.context) ==
            (PageFlags::Present | PageFlags::User | PageFlags::NoExecute));
     assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.stackPage) == dataFlags);
@@ -321,6 +323,16 @@ int main(int argc, char** argv)
     assert(returnAddress == layout.returnAddress);
     const QC::PhysAddr trampolineFrame = pmm.allocatePage();
     assert(trampolineFrame != 0);
+    const QC::VirtAddr guardPage = layout.stackPage - PAGE_SIZE;
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), guardPage, trampolineFrame, dataFlags) ==
+           QC::Status::Success);
+    assert(!QK::App::hasUnmappedStackGuard(prepared));
+    assert(vmm.unmapInAddressSpace(prepared.addressSpace(), guardPage) == QC::Status::Success);
+    assert(QK::App::hasUnmappedStackGuard(prepared));
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), guardPage, trampolineFrame,
+                                 PageFlags::Present | PageFlags::NoExecute) == QC::Status::Success);
+    assert(!QK::App::hasUnmappedStackGuard(prepared));
+    assert(vmm.unmapInAddressSpace(prepared.addressSpace(), guardPage) == QC::Status::Success);
     assert(vmm.mapInAddressSpace(prepared.addressSpace(), layout.returnAddress, trampolineFrame,
                                  PageFlags::Present | PageFlags::User | PageFlags::NoExecute) ==
            QC::Status::Success);
@@ -355,6 +367,7 @@ int main(int argc, char** argv)
     assert(QK::App::releaseImage(prepared) == QC::Status::Success);
     assert(prepared.addressSpace() == 0 && prepared.context() == 0 && prepared.initialStack() == 0);
     assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(!QK::App::hasUnmappedStackGuard(prepared));
     pmm.freePage(trampolineFrame);
     for (const ImageFrame& frame : frames)
         assert(frame.physical == 0);
@@ -374,10 +387,33 @@ int main(int argc, char** argv)
     invalidLayout.stackTop = layout.stackPage + 128;
     assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
                                  frames, 3, prepared) == QC::Status::InvalidParam);
+    invalidLayout = layout;
+    invalidLayout.stackPage = kBias + 0x3000;
+    invalidLayout.stackTop = invalidLayout.stackPage + PAGE_SIZE - 16;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::InvalidParam);
+    invalidLayout = layout;
+    invalidLayout.stackPage = layout.context + PAGE_SIZE;
+    invalidLayout.stackTop = invalidLayout.stackPage + PAGE_SIZE - 16;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::InvalidParam);
+    invalidLayout = layout;
+    invalidLayout.returnAddress = guardPage + 8;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::InvalidParam);
     const QK::App::ContextInput invalidInput{1, nullptr, 0, nullptr, "/"};
     assert(QK::App::prepareImage(package.data(), package.size(), layout, invalidInput,
                                  frames, 3, prepared) == QC::Status::InvalidParam);
     assert(prepared.addressSpace() == 0 && prepared.context() == 0 && prepared.initialStack() == 0);
+    assert(pmm.freePages() == baseline);
+
+    auto lowStackLayout = layout;
+    lowStackLayout.stackPage = PAGE_SIZE;
+    lowStackLayout.stackTop = 2 * PAGE_SIZE - 16;
+    assert(QK::App::prepareImage(package.data(), package.size(), lowStackLayout, input,
+                                 frames, 3, prepared) == QC::Status::Success);
+    assert(QK::App::hasUnmappedStackGuard(prepared));
+    assert(QK::App::releaseImage(prepared) == QC::Status::Success);
     assert(pmm.freePages() == baseline);
 
     const QK::App::ImageLayout sparseLayout{kBias, 0x800000, 0x40000000, 0x40000ff0, 0x405000};

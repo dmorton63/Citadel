@@ -148,12 +148,17 @@ resolve dependencies, build an app context, or make the image ready to execute.
 
 `QK::App::prepareImage` combines that mapper with the context and stack page
 builders in a caller-owned staging object. It maps the context read-only and
-non-executable, and the stack writable and non-executable. On failure it
-releases the staged image and its frames; if cleanup fails, the object retains
-ownership for a retry. The caller must keep image-frame storage valid and
-unmodified and release the image only after its address space is inactive on
-every CPU. This stage does not map an exit trampoline, perform relocations or
-authorization, schedule a process, or make arbitrary packages safe to launch.
+non-executable, and the stack writable and non-executable, with the page below
+the stack unmapped as a guard. Layouts that occupy the guard or put the return
+address inside it are rejected. `hasUnmappedStackGuard` checks this condition
+at a point in time; the caller must keep the guard unmapped. A user stack fault
+is not yet isolated to a process, and a single guard page does not catch stack
+jumps over it. On failure staging releases the image and its frames; if cleanup
+fails, the object retains ownership for a retry. The caller must keep
+image-frame storage valid and unmodified and release the image only after its
+address space is inactive on every CPU. This stage does not map an exit
+trampoline, perform relocations or authorization, schedule a process, or make
+arbitrary packages safe to launch.
 Before entry, the caller must provide an executable mapping at the chosen
 return address. `hasExecutableEntryAndReturn` checks the entry byte and the
 saved return target against user and NX permissions at every page-table level.

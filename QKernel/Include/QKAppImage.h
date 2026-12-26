@@ -42,9 +42,10 @@ namespace QK::App
         QC::VirtAddr m_returnAddress = 0;
     };
 
-    // Stages an inactive image, context and stack; this does not launch a
-    // process or supply the executable return trampoline. The caller must
-    // ensure the return address is executable and NX is enabled before entry.
+    // Stages an inactive image, context and stack with an unmapped page below
+    // the stack; this does not launch a process or supply the return trampoline.
+    // The caller must keep the guard page unmapped, ensure the return address
+    // is executable, and enable NX before entry.
     // Inputs and frame storage have the same lifetime requirements as the
     // underlying builders and Cap::mapImage. The caller must not modify the
     // owned mappings and must release the image before discarding this object.
@@ -58,6 +59,10 @@ namespace QK::App
     // stack word must remain stable through transfer. This does not verify
     // complete instructions or establish launch safety.
     bool hasExecutableEntryAndReturn(const PreparedImage& image);
+
+    // Requires an inactive address space and stable page tables. This is a
+    // point-in-time check, not a reservation against future mappings.
+    bool hasUnmappedStackGuard(const PreparedImage& image);
 
     // The address space must be inactive on every CPU.
     QC::Status releaseImage(PreparedImage& image);
