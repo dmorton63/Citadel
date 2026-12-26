@@ -175,9 +175,13 @@ permissions and contents, and enters its ELF entry point in Ring 3 with a
 test-only `AppContext` and stack. The fixture checks its arguments, stack
 alignment, and data, returns a status through a test-only trampoline, and
 rejects an invalid context. The diagnostic also exercises user-memory copies
-and verifies cleanup. Each diagnostic runs twice and the test gates are removed
-afterward. This is not a process
-launcher, general fault handling, or a production syscall entry point;
+and verifies cleanup. A test-only page-fault handler checks a Ring 3 write to
+the stack guard, validates the fault frame, and redirects to the diagnostic
+exit trampoline; a subsequent valid entry is tested in the same address space.
+It runs only on the BSP before AP startup with interrupts disabled and is
+removed afterward; it is not general user-fault handling. Each diagnostic runs
+twice and the test gates are removed afterward. This is not a process launcher,
+general fault handling, or a production syscall entry point;
 `Process.Self` still returns NotImplemented.
 The BSP seals the shared IDT after the diagnostics and before AP startup;
 subsequent descriptor updates through the IDT API are rejected. The opt-in

@@ -8,6 +8,8 @@ _citadel_app_entry:
     and eax, 15
     cmp eax, 8
     jne .fail
+    cmp dword [rdi], 2
+    je .guard_fault
     cmp dword [rdi], 1
     jne .fail
     mov rax, [rdi + 8]
@@ -56,6 +58,12 @@ _citadel_app_entry:
 .fail:
     mov eax, -1
     ret
+.guard_fault:
+    mov eax, 0x407fff
+    lea r10, [rel .guard_fault_write]
+.guard_fault_write:
+    mov byte [rax], 0
+    ud2
 
 section .data
 app_data:

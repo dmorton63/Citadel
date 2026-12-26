@@ -35,10 +35,11 @@ def main():
                 raise RuntimeError("guest reported a diagnostic failure")
             if (output.count(b"Ring3 smoke: PASS") == 2 and
                     output.count(b"CAP image and entry smoke: PASS") == 2 and
+                    output.count(b"CAP guard fault smoke: PASS") == 2 and
                     output.count(b"IDT sealed smoke: PASS") == 1 and
                     b"SMP: AP online = 3/3" in output and
                     b"Initializing kernel timer" in output):
-                print("PASS: Ring 3, CAP entry, and sealed IDT diagnostics; all APs started")
+                print("PASS: Ring 3, CAP entry, guard fault, and sealed IDT diagnostics; all APs started")
                 return 0
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):

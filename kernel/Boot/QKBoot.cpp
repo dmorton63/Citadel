@@ -2993,7 +2993,10 @@ namespace QKBoot
                     asm volatile("cli; hlt" ::: "memory");
             }
             if (g_Log)
+            {
+                g_Log("CAP guard fault smoke: PASS\r\n");
                 g_Log("CAP image and entry smoke: PASS\r\n");
+            }
         }
 #endif
 

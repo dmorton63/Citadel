@@ -1,3 +1,4 @@
+#include "QArchCPU.h"
 #include "QArchGDT.h"
 #include "QArchIDT.h"
 #include "QKAppABI.h"
@@ -28,10 +29,13 @@ namespace
     constexpr QC::VirtAddr kContext = 0x406000;
     constexpr QC::VirtAddr kStack = 0x408000;
     constexpr QC::VirtAddr kStackTop = 0x408ff0;
+    constexpr QC::VirtAddr kGuardFault = kStack - 1;
     constexpr QC::u8 kExitVector = 129;
     constexpr QC::u8 kExpectedCode[] = {0x48, 0x89, 0xe0, 0x83, 0xe0, 0x0f};
     constexpr QC::u8 kExpectedData[] = {0x12, 0x34, 0x56, 0x78};
     alignas(16) QC::u8 g_entryStack[16384];
+    volatile bool g_expectGuardFault = false;
+    volatile QC::u32 g_guardFaultCount = 0;
 
     static_assert(QArch::GDT::USER_CODE == 0x1b);
     static_assert(QArch::GDT::USER_DATA == 0x23);
@@ -56,6 +60,31 @@ namespace
     {
         QC_LOG_FATAL("CapSmoke", "Invalid diagnostic completion frame");
         stop();
+    }
+
+    void guardFaultHandler(QK::InterruptFrame* frame)
+    {
+        const QC::VirtAddr frameAddress = reinterpret_cast<QC::VirtAddr>(frame);
+        const QC::VirtAddr stackBegin = reinterpret_cast<QC::VirtAddr>(g_entryStack);
+        const QC::VirtAddr stackEnd = stackBegin + sizeof(g_entryStack);
+        const bool valid = g_expectGuardFault && g_guardFaultCount == 0 &&
+            frameAddress >= stackBegin && frameAddress <= stackEnd - sizeof(*frame) &&
+            frame->vector == QK::INT_PAGE_FAULT && frame->errorCode == 6 &&
+            frame->cs == QArch::GDT::USER_CODE && frame->ss == QArch::GDT::USER_DATA &&
+            frame->rip >= kCode && frame->rip < kCode + QK::Memory::PAGE_SIZE &&
+            frame->rip == frame->r10 && (frame->rflags & 0x200) == 0 &&
+            frame->rsp == kStackTop - sizeof(QC::u64) && frame->rdi == kContext &&
+            frame->rax == kGuardFault && QArch::CPU::instance().readCR2() == kGuardFault;
+        if (!valid)
+        {
+            QC_LOG_FATAL("CapSmoke", "Unexpected page-fault frame");
+            stop();
+        }
+        g_expectGuardFault = false;
+        g_guardFaultCount = 1;
+        frame->rip = kTrampoline;
+        frame->rsp = kStackTop;
+        frame->rax = static_cast<QC::u64>(static_cast<QC::i64>(-2));
     }
 
     // The trampoline frame remains caller-owned until the image is destroyed.
@@ -107,6 +136,7 @@ namespace
         if (!QArch::GDT::instance().setKernelStack(
                 reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
             return false;
+        interrupts.registerHandler(QK::INT_PAGE_FAULT, guardFaultHandler);
         interrupts.registerHandler(kExitVector, badExitHandler);
         if (!idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
                           QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT))
@@ -121,12 +151,20 @@ namespace
             const QC::i32 result = QKCapSmokeEnter(image.entry(), image.initialStack(), image.context());
             context->argc = 0;
             const QC::i32 rejected = QKCapSmokeEnter(image.entry(), image.initialStack(), image.context());
+            context->argc = 2;
+            g_guardFaultCount = 0;
+            g_expectGuardFault = true;
+            const QC::i32 faulted = QKCapSmokeEnter(image.entry(), image.initialStack(), image.context());
+            g_expectGuardFault = false;
+            context->argc = 1;
+            const QC::i32 recovered = QKCapSmokeEnter(image.entry(), image.initialStack(), image.context());
             if (vmm.switchAddressSpace(original) != QC::Status::Success)
             {
                 QC_LOG_FATAL("CapSmoke", "Could not restore kernel address space");
                 stop();
             }
-            ok = result == 42 && rejected == -1;
+            ok = result == 42 && rejected == -1 && faulted == -2 && recovered == 42 &&
+                 g_guardFaultCount == 1 && QK::App::hasUnmappedStackGuard(image);
         }
         if (!idt.setEntry(kExitVector, 0, 0, 0))
         {
@@ -134,6 +172,7 @@ namespace
             stop();
         }
         interrupts.unregisterHandler(kExitVector);
+        interrupts.unregisterHandler(QK::INT_PAGE_FAULT);
         if (!QArch::GDT::instance().setKernelStack(0, 0))
             ok = false;
         return ok;
