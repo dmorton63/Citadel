@@ -121,10 +121,14 @@ bool QKBootRunRing3Smoke()
         {
             interrupts.registerHandler(kSyscallVector, syscallHandler);
             interrupts.registerHandler(kExitVector, badExitHandler);
-            idt.setEntry(kSyscallVector, reinterpret_cast<QC::u64>(QKRing3SmokeSyscall),
-                         QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT);
-            idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKRing3SmokeExit),
-                         QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT);
+            if (!idt.setEntry(kSyscallVector, reinterpret_cast<QC::u64>(QKRing3SmokeSyscall),
+                              QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT) ||
+                !idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKRing3SmokeExit),
+                              QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT))
+            {
+                QC_LOG_FATAL("Ring3Smoke", "Could not install diagnostic gates");
+                stop();
+            }
             if (vmm.switchAddressSpace(space) == QC::Status::Success)
             {
                 g_calls = 0;
@@ -137,8 +141,12 @@ bool QKBootRunRing3Smoke()
                 }
                 ok = result == 0 && g_calls == 2 && g_frameValid;
             }
-            idt.setEntry(kSyscallVector, 0, 0, 0);
-            idt.setEntry(kExitVector, 0, 0, 0);
+            if (!idt.setEntry(kSyscallVector, 0, 0, 0) ||
+                !idt.setEntry(kExitVector, 0, 0, 0))
+            {
+                QC_LOG_FATAL("Ring3Smoke", "Could not remove diagnostic gates");
+                stop();
+            }
             interrupts.unregisterHandler(kSyscallVector);
             interrupts.unregisterHandler(kExitVector);
             if (!QArch::GDT::instance().setKernelStack(0, 0))

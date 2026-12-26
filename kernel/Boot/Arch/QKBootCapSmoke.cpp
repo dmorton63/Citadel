@@ -103,8 +103,12 @@ namespace
                 reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
             return false;
         interrupts.registerHandler(kExitVector, badExitHandler);
-        idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
-                     QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT);
+        if (!idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
+                          QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT))
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not install diagnostic gate");
+            stop();
+        }
         bool ok = false;
         const QC::PhysAddr original = vmm.currentAddressSpace();
         if (vmm.switchAddressSpace(image.addressSpace()) == QC::Status::Success)
@@ -119,7 +123,11 @@ namespace
             }
             ok = result == 42 && rejected == -1;
         }
-        idt.setEntry(kExitVector, 0, 0, 0);
+        if (!idt.setEntry(kExitVector, 0, 0, 0))
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not remove diagnostic gate");
+            stop();
+        }
         interrupts.unregisterHandler(kExitVector);
         if (!QArch::GDT::instance().setKernelStack(0, 0))
             ok = false;

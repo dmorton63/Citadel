@@ -35,15 +35,15 @@ namespace QArch
     public:
         static IDT &instance();
 
-        void initialize();
+        bool initialize();
         void load();
 
-        void setEntry(QC::u8 vector, QC::u64 handler, QC::u16 selector,
+        // Setup and sealing must run on one CPU before AP startup.
+        // Once sealed, the shared descriptor table cannot be changed through this API.
+        bool setEntry(QC::u8 vector, QC::u64 handler, QC::u16 selector,
                       QC::u8 typeAttr, QC::u8 ist = 0);
-
-        // Install interrupt stubs
-        void installExceptionStubs();
-        void installIRQStubs();
+        bool seal();
+        bool isSealed() const;
 
     private:
         IDT();
@@ -51,10 +51,15 @@ namespace QArch
         IDT(const IDT &) = delete;
         IDT &operator=(const IDT &) = delete;
 
+        void installExceptionStubs();
+        void installIRQStubs();
+
         static constexpr QC::usize IDT_ENTRIES = 256;
 
         IDTEntry m_entries[IDT_ENTRIES];
         IDTPointer m_pointer;
+        bool m_initialized = false;
+        bool m_sealed = false;
     };
 
     // Interrupt stub declarations (implemented in assembly)

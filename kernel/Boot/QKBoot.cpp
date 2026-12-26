@@ -554,6 +554,12 @@ namespace
             for (;;)
                 asm volatile("cli; hlt" ::: "memory");
         }
+        if (!QArch::IDT::instance().isSealed())
+        {
+            QC_LOG_FATAL("SMP", "Shared IDT was not sealed before AP startup");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
         QArch::IDT::instance().load();
         EnableFpuAndSseForCurrentCpu();
 
@@ -2989,6 +2995,49 @@ namespace QKBoot
             if (g_Log)
                 g_Log("CAP image and entry smoke: PASS\r\n");
         }
+#endif
+
+        auto &idt = QArch::IDT::instance();
+        if (!idt.seal())
+        {
+            if (g_Log)
+                g_Log("IDT: could not seal shared descriptor table\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+
+#ifdef CITADEL_RING3_SMOKE
+        QArch::IDTPointer loadedIdt{};
+        asm volatile("sidt %0" : "=m"(loadedIdt));
+        if (loadedIdt.limit < 130 * sizeof(QArch::IDTEntry) - 1)
+        {
+            if (g_Log)
+                g_Log("IDT sealed smoke: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+        const auto *entries = reinterpret_cast<const QArch::IDTEntry *>(loadedIdt.base);
+        const QArch::IDTEntry empty{};
+        const QArch::IDTEntry beforeSyscall = entries[128];
+        const QArch::IDTEntry beforeExit = entries[129];
+        const bool rejectedSyscall = !idt.setEntry(128, 0x1000, QArch::GDT::KERNEL_CODE,
+                                                   QArch::IDT_USER_INTERRUPT);
+        const bool rejectedExit = !idt.setEntry(129, 0x2000, QArch::GDT::KERNEL_CODE,
+                                                QArch::IDT_USER_INTERRUPT);
+        const bool rejectedInit = !idt.initialize();
+        if (!idt.isSealed() || !idt.seal() || !rejectedSyscall || !rejectedExit || !rejectedInit ||
+            QC::String::memcmp(&beforeSyscall, &empty, sizeof(empty)) != 0 ||
+            QC::String::memcmp(&beforeExit, &empty, sizeof(empty)) != 0 ||
+            QC::String::memcmp(&entries[128], &beforeSyscall, sizeof(empty)) != 0 ||
+            QC::String::memcmp(&entries[129], &beforeExit, sizeof(empty)) != 0)
+        {
+            if (g_Log)
+                g_Log("IDT sealed smoke: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+        if (g_Log)
+            g_Log("IDT sealed smoke: PASS\r\n");
 #endif
 
         if (!g_SmpEnabled)

@@ -81,8 +81,10 @@ namespace QArch
     {
     }
 
-    void IDT::initialize()
+    bool IDT::initialize()
     {
+        if (m_initialized || isSealed())
+            return false;
         QC_LOG_INFO("QArchIDT", "Initializing IDT");
 
         m_pointer.limit = sizeof(m_entries) - 1;
@@ -92,9 +94,11 @@ namespace QArch
         installIRQStubs();
 
         // Load the IDT
+        m_initialized = true;
         load();
 
         QC_LOG_INFO("QArchIDT", "IDT initialized with %lu entries", IDT_ENTRIES);
+        return true;
     }
 
     void IDT::load()
@@ -103,9 +107,11 @@ namespace QArch
         QC_LOG_INFO("QArchIDT", "IDT loaded");
     }
 
-    void IDT::setEntry(QC::u8 vector, QC::u64 handler, QC::u16 selector,
+    bool IDT::setEntry(QC::u8 vector, QC::u64 handler, QC::u16 selector,
                        QC::u8 typeAttr, QC::u8 ist)
     {
+        if (isSealed())
+            return false;
         IDTEntry &entry = m_entries[vector];
 
         entry.offsetLow = handler & 0xFFFF;
@@ -115,6 +121,20 @@ namespace QArch
         entry.offsetMiddle = (handler >> 16) & 0xFFFF;
         entry.offsetHigh = (handler >> 32) & 0xFFFFFFFF;
         entry.reserved = 0;
+        return true;
+    }
+
+    bool IDT::seal()
+    {
+        if (!m_initialized)
+            return false;
+        __atomic_store_n(&m_sealed, true, __ATOMIC_RELEASE);
+        return true;
+    }
+
+    bool IDT::isSealed() const
+    {
+        return __atomic_load_n(&m_sealed, __ATOMIC_ACQUIRE);
     }
 
     void IDT::installExceptionStubs()

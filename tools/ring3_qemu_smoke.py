@@ -29,14 +29,16 @@ def main():
     try:
         while True:
             if (b"Ring3 smoke: FAIL" in output or b"CAP image and entry smoke: FAIL" in output or
+                    b"IDT sealed smoke: FAIL" in output or
                     b"[FATAL]" in output or
                     b"Refusal Mode:" in output):
                 raise RuntimeError("guest reported a diagnostic failure")
             if (output.count(b"Ring3 smoke: PASS") == 2 and
                     output.count(b"CAP image and entry smoke: PASS") == 2 and
+                    output.count(b"IDT sealed smoke: PASS") == 1 and
                     b"SMP: AP online = 3/3" in output and
                     b"Initializing kernel timer" in output):
-                print("PASS: Ring 3 and CAP entry diagnostics passed twice; all APs started")
+                print("PASS: Ring 3, CAP entry, and sealed IDT diagnostics; all APs started")
                 return 0
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):

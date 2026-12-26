@@ -149,6 +149,12 @@ rejects an invalid context. The diagnostic verifies cleanup. Each diagnostic
 runs twice and the test gates are removed afterward. This is not a process
 launcher, general fault handling, or a production syscall entry point;
 `Process.Self` still returns NotImplemented.
+The BSP seals the shared IDT after the diagnostics and before AP startup;
+subsequent descriptor updates through the IDT API are rejected. The opt-in
+test checks that both diagnostic gates are absent and sealed updates fail.
+This is an API restriction, not hardware write protection. The handler
+registry is separate and is not made immutable or SMP-safe by this seal. The
+diagnostic state remains BSP-only and is not a concurrent process-entry path.
 The BSP uses logical CPU index 0 and APs use distinct indices starting at 1,
 independent of firmware processor IDs. Invalid topology or more than 255 APs
 disables AP startup. The kernel-task scheduler updates each CPU's TSS entry

@@ -32,7 +32,23 @@ namespace QK::Boot::Arch
             Log("GDT initialized and loaded\r\n");
         }
 
-        QArch::IDT::instance().initialize();
+        auto &idt = QArch::IDT::instance();
+#ifdef CITADEL_RING3_SMOKE
+        if (idt.seal() || idt.isSealed())
+        {
+            if (Log)
+                Log("IDT sealed smoke: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+#endif
+        if (!idt.initialize())
+        {
+            if (Log)
+                Log("IDT initialization failed\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
         if (Log)
         {
             Log("IDT initialized\r\n");
