@@ -138,13 +138,15 @@ Boot-path decisions for installer v1 (2026-06-13):
 Current installer command surface (implemented in [kernel/QKSystemVolumeCommands.cpp](../kernel/QKSystemVolumeCommands.cpp)):
 
 - `sysdisks` prints the install-relevant disk inventory and stage markers for discovery.
-- `sysformat diskN confirm [force]` wraps explicit selection, format, probe/mount, payload verification, and completion reporting.
+- `sysformat diskN confirm [force]` wraps explicit selection, format, probe/mount, payload verification, and completion reporting. An IDE disk bound to `/shared` is refused even with `force`.
 - `sysmount` reprobes and mounts `/system` without reformatting.
 - `sysverify` checks the installer-required payload set under `/system`.
 
 Operator note:
 
 - The current real-hardware path is centered on `/system` persistence plus explicit operator review of the disk inventory before destructive format operations.
+- In QEMU, start with `./run.sh --system-vol` to attach a separate system disk. Run `sysdisks` and select that disk, not the `QFS_SHARED` disk; never force-format a disk containing data you need.
+- `sysformat` may automatically retry with a forced format when an existing system volume fails payload verification, even without the `force` argument. Use it only on a disk whose contents can be erased.
 - The boot path already falls back to `INSTALLER` mode when `/system` is unavailable and security enforcement is active.
 
 Operator output contract for installer v1 (2026-06-13):

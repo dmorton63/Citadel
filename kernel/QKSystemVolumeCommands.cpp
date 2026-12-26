@@ -1552,39 +1552,6 @@ namespace QK
                     return true;
                 }
 
-                if (!confirmed)
-                {
-                    char line[128];
-                    QC::usize pos = 0;
-                    QC::String::memset(line, 0, sizeof(line));
-                    appendText(line, sizeof(line), pos, "sysformat: explicit confirmation required for disk");
-                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
-                    appendText(line, sizeof(line), pos, "; run sysformat disk");
-                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
-                    appendText(line, sizeof(line), pos, " confirm");
-                    ctx.writeLine(line);
-                    writeInstallerLine(ctx, "installer: status=failure stage=select operation=confirmation disk=required recovery=sysdisks");
-                    return true;
-                }
-
-                if (hasExplicitTarget)
-                {
-                    char line[96];
-                    QC::usize pos = 0;
-                    QC::String::memset(line, 0, sizeof(line));
-                    appendText(line, sizeof(line), pos, "sysformat: formatting disk");
-                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
-                    appendText(line, sizeof(line), pos, " as FAT32");
-                    if (force)
-                        appendText(line, sizeof(line), pos, " (forced)");
-                    ctx.writeLine(line);
-                }
-                else
-                {
-                    ctx.writeLine(force ? "sysformat: force formatting first eligible detected disk as FAT32"
-                                        : "sysformat: formatting first eligible detected disk as FAT32");
-                }
-
                 QKDrv::AHCI::DetectedDeviceInfo ahciDevices[8];
                 const QC::usize ahciCount = QKDrv::AHCI::enumerateDetectedDevices(ahciDevices, 8);
 
@@ -1604,6 +1571,46 @@ namespace QK
                     ctx.writeLine(line);
                     writeInstallerLine(ctx, "installer: status=failure stage=select operation=invalid-target recovery=sysdisks");
                     return true;
+                }
+
+                if (deviceIndex >= ahciCount && ideDevices[deviceIndex - ahciCount].isSharedBinding)
+                {
+                    char line[160];
+                    QC::usize pos = 0;
+                    QC::String::memset(line, 0, sizeof(line));
+                    appendText(line, sizeof(line), pos, "sysformat: disk");
+                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
+                    appendText(line, sizeof(line), pos, " is bound to /shared; select a different disk");
+                    ctx.writeLine(line);
+                    writeInstallerLine(ctx, "installer: status=failure stage=select operation=shared-volume recovery=sysdisks");
+                    return true;
+                }
+
+                if (!confirmed)
+                {
+                    char line[128];
+                    QC::usize pos = 0;
+                    QC::String::memset(line, 0, sizeof(line));
+                    appendText(line, sizeof(line), pos, "sysformat: explicit confirmation required for disk");
+                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
+                    appendText(line, sizeof(line), pos, "; run sysformat disk");
+                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
+                    appendText(line, sizeof(line), pos, " confirm");
+                    ctx.writeLine(line);
+                    writeInstallerLine(ctx, "installer: status=failure stage=select operation=confirmation disk=required recovery=sysdisks");
+                    return true;
+                }
+
+                {
+                    char line[96];
+                    QC::usize pos = 0;
+                    QC::String::memset(line, 0, sizeof(line));
+                    appendText(line, sizeof(line), pos, "sysformat: formatting disk");
+                    appendUnsigned(line, sizeof(line), pos, deviceIndex);
+                    appendText(line, sizeof(line), pos, " as FAT32");
+                    if (force)
+                        appendText(line, sizeof(line), pos, " (forced)");
+                    ctx.writeLine(line);
                 }
 
                 {
