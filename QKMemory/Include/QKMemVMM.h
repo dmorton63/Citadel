@@ -78,6 +78,17 @@ namespace QK::Memory
         PageFlags getFlagsInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
         bool isMappedInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
 
+        // The root and page tables are kernel-trusted and direct-mapped; user
+        // frames must be direct-mapped RAM. Mappings and frames must remain
+        // stable throughout the copy, and the kernel buffer must not overlap
+        // those frames. Only 4 KiB user mappings are supported.
+        // Callers must bound size. Invalid ranges leave the destination
+        // unchanged; zero bytes with a valid root access neither buffer.
+        QC::Status copyFromUser(QC::PhysAddr pml4, void* destination,
+                                QC::VirtAddr source, QC::usize size) const;
+        QC::Status copyToUser(QC::PhysAddr pml4, QC::VirtAddr destination,
+                              const void* source, QC::usize size) const;
+
         // Virtual address allocation
         QC::VirtAddr allocate(QC::usize size, PageFlags flags);
         void free(QC::VirtAddr addr, QC::usize size);
@@ -92,6 +103,11 @@ namespace QK::Memory
                                   bool user, bool writable, QC::Status &status);
         QC::u64 *getExistingTable(QC::u64 *parent, QC::usize index,
                                   QC::Status &status) const;
+        QC::PhysAddr translateUserPage(QC::PhysAddr pml4, QC::VirtAddr address,
+                                       bool writable) const;
+        QC::Status copyUserMemory(QC::PhysAddr pml4, QC::VirtAddr userAddress,
+                                  void* destination, const void* source,
+                                  QC::usize size, bool toUser) const;
         void invalidatePage(QC::VirtAddr addr);
 
         QC::PhysAddr m_kernelPML4;

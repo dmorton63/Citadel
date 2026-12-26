@@ -125,6 +125,15 @@ pages. User mappings require U/S permissions at every page-table level; writable
 executable user pages are rejected. General process switching and application
 user-mode entry remain pending.
 
+The VMM provides bounded copies between kernel buffers and 4 KiB user mappings.
+It checks user and write permissions at every page-table level and validates
+the whole range before copying. The root and page tables must be kernel-trusted
+and direct-mapped, and user frames must be direct-mapped RAM. Mappings and
+frames must remain stable for the entire operation; kernel buffers must not
+overlap those frames. User contents can still change concurrently, and callers
+must impose their own size limits. These helpers do not provide mapping
+synchronization or make syscalls safe for production use.
+
 `QK::Cap::mapImage` validates a package again and maps its ELF load segments
 into a new inactive address space at a caller-selected load bias. It copies file
 bytes, zeroes the rest of each page, applies user W^X permissions, and records
@@ -145,8 +154,9 @@ It also maps a packer-generated, relocation-free CAP fixture, checks segment
 permissions and contents, and enters its ELF entry point in Ring 3 with a
 test-only `AppContext` and stack. The fixture checks its arguments, stack
 alignment, and data, returns a status through a test-only trampoline, and
-rejects an invalid context. The diagnostic verifies cleanup. Each diagnostic
-runs twice and the test gates are removed afterward. This is not a process
+rejects an invalid context. The diagnostic also exercises user-memory copies
+and verifies cleanup. Each diagnostic runs twice and the test gates are removed
+afterward. This is not a process
 launcher, general fault handling, or a production syscall entry point;
 `Process.Self` still returns NotImplemented.
 The BSP seals the shared IDT after the diagnostics and before AP startup;

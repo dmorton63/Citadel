@@ -107,6 +107,86 @@ int main()
     QC::u64* userPD = phys_to_virt<QC::u64>(firstPDPTEntry & 0x000FFFFFFFFFF000ull);
     const QC::u64 firstPDEntry = userPD[pdIndex(userAddress)];
     assert((firstPDEntry & 7) == 7);
+    QC::u64* userPT = phys_to_virt<QC::u64>(firstPDEntry & 0x000FFFFFFFFFF000ull);
+
+    const QC::PhysAddr nextFrame = pmm.allocatePage();
+    assert(nextFrame != 0);
+    assert(vmm.mapInAddressSpace(firstSpace, userAddress + PAGE_SIZE, nextFrame, userDataFlags) ==
+           QC::Status::Success);
+    const QC::u8 bytes[] = {1, 2, 3, 4};
+    QC::u8 copied[sizeof(bytes)]{};
+    const QC::VirtAddr crossing = userAddress + PAGE_SIZE - 2;
+    assert(vmm.copyToUser(firstSpace, crossing, bytes, sizeof(bytes)) == QC::Status::Success);
+    assert(phys_to_virt<QC::u8>(userFrame)[PAGE_SIZE - 2] == 1);
+    assert(phys_to_virt<QC::u8>(nextFrame)[1] == 4);
+    assert(vmm.copyFromUser(firstSpace, copied, crossing, sizeof(copied)) == QC::Status::Success);
+    assert(std::memcmp(copied, bytes, sizeof(bytes)) == 0);
+
+    QC::u64* path[] = {
+        &firstRoot[pml4Index(userAddress)], &userPDPT[pdptIndex(userAddress)],
+        &userPD[pdIndex(userAddress)], &userPT[ptIndex(userAddress)]
+    };
+    for (QC::u64* entry : path)
+    {
+        const QC::u64 saved = *entry;
+        *entry = saved & ~1ull;
+        assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        *entry = saved & ~4ull;
+        assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        *entry = saved & ~2ull;
+        assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::Success);
+        assert(vmm.copyToUser(firstSpace, userAddress, bytes, 1) == QC::Status::InvalidParam);
+        *entry = saved;
+    }
+    for (QC::usize i = 0; i < 3; ++i)
+    {
+        const QC::u64 saved = *path[i];
+        *path[i] = saved | 0x80;
+        assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        *path[i] = saved;
+    }
+
+    assert(vmm.unmapInAddressSpace(firstSpace, userAddress + PAGE_SIZE) == QC::Status::Success);
+    std::memset(copied, 0xCC, sizeof(copied));
+    assert(vmm.copyFromUser(firstSpace, copied, crossing, sizeof(copied)) ==
+           QC::Status::InvalidParam);
+    for (QC::u8 byte : copied)
+        assert(byte == 0xCC);
+    assert(vmm.copyToUser(firstSpace, crossing, "xxxx", sizeof(bytes)) == QC::Status::InvalidParam);
+    assert(phys_to_virt<QC::u8>(userFrame)[PAGE_SIZE - 2] == 1);
+    assert(phys_to_virt<QC::u8>(userFrame)[PAGE_SIZE - 1] == 2);
+    assert(vmm.mapInAddressSpace(firstSpace, userAddress + PAGE_SIZE, nextFrame,
+                                 PageFlags::Present | PageFlags::User) == QC::Status::Success);
+    assert(vmm.copyFromUser(firstSpace, copied, crossing, sizeof(copied)) == QC::Status::Success);
+    assert(vmm.copyToUser(firstSpace, crossing, "xxxx", sizeof(bytes)) == QC::Status::InvalidParam);
+    assert(phys_to_virt<QC::u8>(userFrame)[PAGE_SIZE - 2] == 1);
+    assert(vmm.copyFromUser(firstSpace, nullptr, userAddress, 1) == QC::Status::InvalidParam);
+    assert(vmm.copyToUser(firstSpace, userAddress, nullptr, 1) == QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(firstSpace, copied, 0, 1) == QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(secondSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(firstSpace, copied, 0x00007FFFFFFFFFFFull, 2) ==
+           QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(firstSpace, copied, 0xFFFF800000000000ull, 1) ==
+           QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(firstSpace, copied, userAddress, ~QC::usize{0}) ==
+           QC::Status::InvalidParam);
+    assert(vmm.copyFromUser(firstSpace, nullptr, 0, 0) == QC::Status::Success);
+    assert(vmm.copyToUser(firstSpace, 0, nullptr, 0) == QC::Status::Success);
+    assert(vmm.copyFromUser(0, nullptr, 0, 0) == QC::Status::InvalidParam);
+    assert(vmm.unmapInAddressSpace(firstSpace, userAddress + PAGE_SIZE) == QC::Status::Success);
+    pmm.freePage(nextFrame);
+    constexpr QC::VirtAddr lastPage = 0x00007FFFFFFFF000ull;
+    const QC::PhysAddr lastFrame = pmm.allocatePage();
+    assert(lastFrame != 0);
+    assert(vmm.mapInAddressSpace(firstSpace, lastPage, lastFrame, userDataFlags) ==
+           QC::Status::Success);
+    assert(vmm.copyToUser(firstSpace, lastPage + PAGE_SIZE - 1, bytes, 1) == QC::Status::Success);
+    assert(vmm.copyFromUser(firstSpace, copied, lastPage + PAGE_SIZE - 1, 1) == QC::Status::Success);
+    assert(copied[0] == bytes[0]);
+    assert(vmm.copyToUser(firstSpace, lastPage + PAGE_SIZE - 1, bytes, 2) ==
+           QC::Status::InvalidParam);
+    assert(vmm.unmapInAddressSpace(firstSpace, lastPage) == QC::Status::Success);
+    pmm.freePage(lastFrame);
 
     assert(vmm.mapInAddressSpace(firstSpace, userAddress, userFrame,
                                  PageFlags::Present | PageFlags::User |

@@ -95,6 +95,18 @@ namespace
         const QK::App::ContextInput input{1, argv, 1, envv, "/"};
         if (QK::App::buildContextPage(contextPage, PAGE_SIZE, kContext, input) != QC::Status::Success)
             return false;
+        QK::App::AppContext copiedContext{};
+        const QC::u64 stackMarker = 0x12345678;
+        QC::u64 copiedMarker = 0;
+        if (vmm.copyFromUser(image.addressSpace(), &copiedContext, kContext, sizeof(copiedContext)) !=
+                QC::Status::Success || copiedContext.argc != 1 ||
+            vmm.copyToUser(image.addressSpace(), kStack, &stackMarker, sizeof(stackMarker)) !=
+                QC::Status::Success ||
+            vmm.copyFromUser(image.addressSpace(), &copiedMarker, kStack, sizeof(copiedMarker)) !=
+                QC::Status::Success || copiedMarker != stackMarker ||
+            vmm.copyToUser(image.addressSpace(), kContext, &stackMarker, sizeof(stackMarker)) !=
+                QC::Status::InvalidParam)
+            return false;
         auto* context = reinterpret_cast<QK::App::AppContext*>(contextPage);
         auto* stack = phys_to_virt<QC::u8>(pages[2]);
         *reinterpret_cast<QC::u64*>(stack + (kStackTop - kStack) - 8) = kTrampoline;
