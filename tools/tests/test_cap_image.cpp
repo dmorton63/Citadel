@@ -27,6 +27,7 @@ namespace
     constexpr QC::usize kDataOffset = 0x1600;
     constexpr QC::usize kHeader1 = kPayload + 64;
     constexpr QC::usize kHeader2 = kHeader1 + 56;
+    constexpr QC::usize kHeader3 = kHeader2 + 56;
     constexpr QC::VirtAddr kBias = 0x400000;
     alignas(4096) QC::u8 g_memory[kPhysicalPages * 4096] = {};
 
@@ -373,6 +374,43 @@ int main(int argc, char** argv)
         assert(frame.physical == 0);
     assert(pmm.freePages() == baseline);
     assert(QK::App::releaseImage(prepared) == QC::Status::InvalidParam);
+
+    struct RuntimeHeader
+    {
+        QC::u32 type;
+        QC::u32 flags;
+    };
+    const RuntimeHeader unsupported[] = {
+        {2, 0}, {5, 0}, {7, 0}, {0x6474e551, 7}
+    };
+    for (const RuntimeHeader header : unsupported)
+    {
+        auto withHeader = package;
+        write(withHeader.data() + kPayload + 56, 3, 2);
+        write(withHeader.data() + kHeader3, header.type, 4);
+        write(withHeader.data() + kHeader3 + 4, header.flags, 4);
+        seal(withHeader);
+        assert(QK::Cap::mapImage(withHeader.data(), withHeader.size(), kBias, frames, 3, image) ==
+               QC::Status::Success);
+        assert(image.hasUnsupportedRuntimeHeaders());
+        assert(QK::Cap::unmapImage(image) == QC::Status::Success);
+        assert(!image.hasUnsupportedRuntimeHeaders());
+        assert(QK::App::prepareImage(withHeader.data(), withHeader.size(), layout, input,
+                                     frames, 3, prepared) == QC::Status::NotSupported);
+        assert(prepared.addressSpace() == 0 && prepared.context() == 0 &&
+               prepared.initialStack() == 0 && pmm.freePages() == baseline);
+        for (const ImageFrame& frame : frames)
+            assert(frame.physical == 0);
+    }
+    auto nonExecutableStack = package;
+    write(nonExecutableStack.data() + kPayload + 56, 3, 2);
+    write(nonExecutableStack.data() + kHeader3, 0x6474e551, 4);
+    write(nonExecutableStack.data() + kHeader3 + 4, 6, 4);
+    seal(nonExecutableStack);
+    assert(QK::App::prepareImage(nonExecutableStack.data(), nonExecutableStack.size(), layout, input,
+                                 frames, 3, prepared) == QC::Status::Success);
+    assert(QK::App::releaseImage(prepared) == QC::Status::Success);
+    assert(pmm.freePages() == baseline);
 
     auto invalidLayout = layout;
     invalidLayout.context = kBias + 0x1000;

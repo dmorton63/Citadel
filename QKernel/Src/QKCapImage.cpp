@@ -13,6 +13,10 @@ namespace QK::Cap
     {
         constexpr QC::u64 kUserLimit = 0x0000800000000000ull;
         constexpr QC::u32 kLoad = 1;
+        constexpr QC::u32 kDynamic = 2;
+        constexpr QC::u32 kShlib = 5;
+        constexpr QC::u32 kTls = 7;
+        constexpr QC::u32 kGnuStack = 0x6474e551;
         constexpr QC::u32 kExecute = 1;
         constexpr QC::u32 kWrite = 2;
         constexpr QC::u32 kRead = 4;
@@ -70,9 +74,13 @@ namespace QK::Cap
             return QC::Status::NotSupported;
 
         QC::usize totalPages = 0;
+        bool unsupportedRuntimeHeaders = false;
         for (QC::u16 i = 0; i < count; ++i)
         {
             const Segment segment = readSegment(elf, table, i);
+            if (segment.type == kDynamic || segment.type == kShlib || segment.type == kTls ||
+                (segment.type == kGnuStack && (segment.flags & kExecute) != 0))
+                unsupportedRuntimeHeaders = true;
             if (segment.type != kLoad || segment.memorySize == 0)
                 continue;
             if ((segment.flags & kRead) == 0 ||
@@ -109,6 +117,7 @@ namespace QK::Cap
             return QC::Status::OutOfMemory;
         out.m_frames = frames;
         out.m_frameCount = 0;
+        out.m_hasUnsupportedRuntimeHeaders = unsupportedRuntimeHeaders;
         QC::Status failure = QC::Status::Success;
         for (QC::u16 i = 0; i < count && failure == QC::Status::Success; ++i)
         {
@@ -180,6 +189,7 @@ namespace QK::Cap
         image.m_entry = 0;
         image.m_frames = nullptr;
         image.m_frameCount = 0;
+        image.m_hasUnsupportedRuntimeHeaders = false;
         return QC::Status::Success;
     }
 }

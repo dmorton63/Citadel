@@ -37,12 +37,17 @@ namespace QK::App
                                           out.m_image);
         if (status != QC::Status::Success)
             return status;
+        if (out.m_image.hasUnsupportedRuntimeHeaders())
+            status = QC::Status::NotSupported;
 
         auto& pmm = Memory::PMM::instance();
         auto& vmm = Memory::VMM::instance();
-        out.m_contextFrame = pmm.allocatePage();
-        if (!out.m_contextFrame)
-            status = QC::Status::OutOfMemory;
+        if (status == QC::Status::Success)
+        {
+            out.m_contextFrame = pmm.allocatePage();
+            if (!out.m_contextFrame)
+                status = QC::Status::OutOfMemory;
+        }
         if (status == QC::Status::Success)
             status = buildContextPage(Memory::phys_to_virt<void>(out.m_contextFrame),
                                       Memory::PAGE_SIZE, layout.context, context);

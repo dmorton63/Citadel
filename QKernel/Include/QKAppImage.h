@@ -44,6 +44,8 @@ namespace QK::App
 
     // Stages an inactive image, context and stack with an unmapped page below
     // the stack; this does not launch a process or supply the return trampoline.
+    // Known unsupported dynamic, TLS, shared-library and executable-stack
+    // program headers are rejected; other runtime requirements may remain.
     // The caller must keep the guard page unmapped, ensure the return address
     // is executable, and enable NX before entry.
     // Inputs and frame storage have the same lifetime requirements as the
