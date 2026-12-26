@@ -155,7 +155,11 @@ unmodified and release the image only after its address space is inactive on
 every CPU. This stage does not map an exit trampoline, perform relocations or
 authorization, schedule a process, or make arbitrary packages safe to launch.
 Before entry, the caller must provide an executable mapping at the chosen
-return address.
+return address. `hasExecutableEntryAndReturn` checks the entry byte and the
+saved return target against user and NX permissions at every page-table level.
+The address space must be inactive on every CPU, and mappings and the saved
+stack word must remain stable through transfer. The check does not verify
+complete instructions, enable NX, or establish that a process is safe to launch.
 
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address

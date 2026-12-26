@@ -298,6 +298,7 @@ int main(int argc, char** argv)
     assert(prepared.addressSpace() != 0 && prepared.entry() == kBias + 0x1003);
     assert(prepared.imageFrameCount() == 3 && prepared.context() == layout.context);
     assert(prepared.initialStack() == layout.stackTop - sizeof(QC::u64));
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
     assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.context) ==
            (PageFlags::Present | PageFlags::User | PageFlags::NoExecute));
     assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.stackPage) == dataFlags);
@@ -318,10 +319,43 @@ int main(int argc, char** argv)
     assert(vmm.copyFromUser(prepared.addressSpace(), &returnAddress, prepared.initialStack(),
                             sizeof(returnAddress)) == QC::Status::Success);
     assert(returnAddress == layout.returnAddress);
+    const QC::PhysAddr trampolineFrame = pmm.allocatePage();
+    assert(trampolineFrame != 0);
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), layout.returnAddress, trampolineFrame,
+                                 PageFlags::Present | PageFlags::User | PageFlags::NoExecute) ==
+           QC::Status::Success);
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(vmm.unmapInAddressSpace(prepared.addressSpace(), layout.returnAddress) ==
+           QC::Status::Success);
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), layout.returnAddress, trampolineFrame,
+                                 PageFlags::Present | PageFlags::User) == QC::Status::Success);
+    assert(QK::App::hasExecutableEntryAndReturn(prepared));
+    const QC::VirtAddr alteredReturn = prepared.entry();
+    assert(vmm.copyToUser(prepared.addressSpace(), prepared.initialStack(), &alteredReturn,
+                          sizeof(alteredReturn)) == QC::Status::Success);
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(vmm.copyToUser(prepared.addressSpace(), prepared.initialStack(), &returnAddress,
+                          sizeof(returnAddress)) == QC::Status::Success);
+    assert(QK::App::hasExecutableEntryAndReturn(prepared));
+    const QC::VirtAddr entryPage = prepared.entry() & ~(PAGE_SIZE - 1);
+    const QC::PhysAddr entryFrame = vmm.translateInAddressSpace(prepared.addressSpace(), entryPage);
+    assert(entryFrame != 0);
+    assert(vmm.unmapInAddressSpace(prepared.addressSpace(), entryPage) == QC::Status::Success);
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), entryPage, entryFrame,
+                                 PageFlags::Present | PageFlags::User | PageFlags::NoExecute) ==
+           QC::Status::Success);
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    assert(vmm.unmapInAddressSpace(prepared.addressSpace(), entryPage) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(prepared.addressSpace(), entryPage, entryFrame,
+                                 PageFlags::Present | PageFlags::User) == QC::Status::Success);
+    assert(QK::App::hasExecutableEntryAndReturn(prepared));
     assert(QK::App::prepareImage(package.data(), package.size(), layout, input,
                                  frames, 3, prepared) == QC::Status::Busy);
     assert(QK::App::releaseImage(prepared) == QC::Status::Success);
     assert(prepared.addressSpace() == 0 && prepared.context() == 0 && prepared.initialStack() == 0);
+    assert(!QK::App::hasExecutableEntryAndReturn(prepared));
+    pmm.freePage(trampolineFrame);
     for (const ImageFrame& frame : frames)
         assert(frame.physical == 0);
     assert(pmm.freePages() == baseline);

@@ -77,6 +77,10 @@ namespace QK::Memory
         QC::PhysAddr translateInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
         PageFlags getFlagsInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
         bool isMappedInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
+        // Checks one user address through all page-table levels, including NX.
+        // The root and page tables must be trusted, direct-mapped and stable.
+        // Supports 4 KiB mappings only; the caller must ensure NX is enabled.
+        bool isUserExecutableInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const;
 
         // The root and page tables are kernel-trusted and direct-mapped; user
         // frames must be direct-mapped RAM. Mappings and frames must remain
@@ -94,6 +98,8 @@ namespace QK::Memory
         void free(QC::VirtAddr addr, QC::usize size);
 
     private:
+        enum class UserAccess { Read, Write, Execute };
+
         VMM();
         ~VMM();
         VMM(const VMM &) = delete;
@@ -104,7 +110,7 @@ namespace QK::Memory
         QC::u64 *getExistingTable(QC::u64 *parent, QC::usize index,
                                   QC::Status &status) const;
         QC::PhysAddr translateUserPage(QC::PhysAddr pml4, QC::VirtAddr address,
-                                       bool writable) const;
+                                       UserAccess access) const;
         QC::Status copyUserMemory(QC::PhysAddr pml4, QC::VirtAddr userAddress,
                                   void* destination, const void* source,
                                   QC::usize size, bool toUser) const;

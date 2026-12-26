@@ -212,7 +212,38 @@ int main()
     assert(vmm.mapInAddressSpace(firstSpace, 0x500000, codeFrame, userCodeFlags) ==
            QC::Status::Success);
     assert(vmm.getFlagsInAddressSpace(firstSpace, 0x500000) == userCodeFlags);
+    constexpr QC::VirtAddr codeAddress = 0x500000;
+    assert(vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+    assert(vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress + PAGE_SIZE - 1));
+    assert(!vmm.isUserExecutableInAddressSpace(firstSpace, userAddress));
+    assert(!vmm.isUserExecutableInAddressSpace(secondSpace, codeAddress));
+    assert(!vmm.isUserExecutableInAddressSpace(0, codeAddress));
+    assert(!vmm.isUserExecutableInAddressSpace(firstSpace, 0));
+    assert(!vmm.isUserExecutableInAddressSpace(firstSpace, 0xFFFF800000000000ull));
+    QC::u64* codePath[] = {
+        &firstRoot[pml4Index(codeAddress)], &userPDPT[pdptIndex(codeAddress)],
+        &userPD[pdIndex(codeAddress)], &userPT[ptIndex(codeAddress)]
+    };
+    for (QC::u64* entry : codePath)
+    {
+        const QC::u64 saved = *entry;
+        *entry = saved | (1ull << 63);
+        assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+        *entry = saved & ~4ull;
+        assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+        *entry = saved & ~1ull;
+        assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+        *entry = saved;
+    }
+    for (QC::usize i = 0; i < 3; ++i)
+    {
+        const QC::u64 saved = *codePath[i];
+        *codePath[i] = saved | 0x80;
+        assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+        *codePath[i] = saved;
+    }
     assert(vmm.unmapInAddressSpace(firstSpace, 0x500000) == QC::Status::Success);
+    assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
 
     const QC::PhysAddr rangeFrames = pmm.allocatePages(2);
     const QC::PhysAddr occupiedFrame = pmm.allocatePage();

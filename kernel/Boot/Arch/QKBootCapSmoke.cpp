@@ -66,6 +66,11 @@ namespace
         auto& vmm = VMM::instance();
         auto& idt = QArch::IDT::instance();
         auto& interrupts = QK::InterruptManager::instance();
+        if (QK::App::hasExecutableEntryAndReturn(image))
+        {
+            QC_LOG_ERROR("CapSmoke", "Unmapped diagnostic return address was accepted");
+            return false;
+        }
         trampolineFrame = pmm.allocatePage();
         if (!trampolineFrame)
             return false;
@@ -79,6 +84,11 @@ namespace
         if (trampolineSize > PAGE_SIZE)
             return false;
         QC::String::memcpy(phys_to_virt<void>(trampolineFrame), QKCapSmokeTrampoline, trampolineSize);
+        if (!QK::App::hasExecutableEntryAndReturn(image))
+        {
+            QC_LOG_ERROR("CapSmoke", "Diagnostic entry or return address is not executable");
+            return false;
+        }
         QK::App::AppContext copiedContext{};
         const QC::u64 stackMarker = 0x12345678;
         QC::u64 copiedMarker = 0;

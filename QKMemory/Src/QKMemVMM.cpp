@@ -416,10 +416,19 @@ namespace QK::Memory
         return getFlagsInAddressSpace(pml4, virt) != PageFlags::None;
     }
 
-    QC::PhysAddr VMM::translateUserPage(QC::PhysAddr pml4, QC::VirtAddr address,
-                                       bool writable) const
+    bool VMM::isUserExecutableInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt) const
     {
-        const QC::u64 required = kPresent | kUser | (writable ? kWritable : 0);
+        if (!m_initialized || !pml4 || (pml4 & (PAGE_SIZE - 1)) != 0 ||
+            (pml4 & ~kPhysicalAddressMask) != 0 ||
+            virt < PAGE_SIZE || virt >= kUserAddressLimit)
+            return false;
+        return translateUserPage(pml4, virt, UserAccess::Execute) != 0;
+    }
+
+    QC::PhysAddr VMM::translateUserPage(QC::PhysAddr pml4, QC::VirtAddr address,
+                                       UserAccess access) const
+    {
+        const QC::u64 required = kPresent | kUser | (access == UserAccess::Write ? kWritable : 0);
         const QC::usize indices[] = {
             pml4Index(address), pdptIndex(address), pdIndex(address), ptIndex(address)
         };
@@ -427,7 +436,9 @@ namespace QK::Memory
         for (QC::usize level = 0; level < 4; ++level)
         {
             const QC::u64 entry = table[indices[level]];
-            if ((entry & required) != required || (level < 3 && (entry & kLarge) != 0))
+            if ((entry & required) != required ||
+                (access == UserAccess::Execute && (entry & kNoExecute) != 0) ||
+                (level < 3 && (entry & kLarge) != 0))
                 return 0;
             const QC::PhysAddr physical = entry & kPhysicalAddressMask;
             if (!physical)
@@ -454,10 +465,11 @@ namespace QK::Memory
             return QC::Status::InvalidParam;
 
         QC::usize checked = 0;
+        const UserAccess access = toUser ? UserAccess::Write : UserAccess::Read;
         while (checked < size)
         {
             const QC::VirtAddr address = userAddress + checked;
-            if (!translateUserPage(pml4, address, toUser))
+            if (!translateUserPage(pml4, address, access))
                 return QC::Status::InvalidParam;
             const QC::usize remaining = size - checked;
             const QC::usize pageRemaining = PAGE_SIZE - pageOffset(address);
@@ -471,7 +483,7 @@ namespace QK::Memory
             const QC::usize remaining = size - copied;
             const QC::usize pageRemaining = PAGE_SIZE - pageOffset(address);
             const QC::usize count = remaining < pageRemaining ? remaining : pageRemaining;
-            auto* user = phys_to_virt<QC::u8>(translateUserPage(pml4, address, toUser)) +
+            auto* user = phys_to_virt<QC::u8>(translateUserPage(pml4, address, access)) +
                          pageOffset(address);
             if (toUser)
                 QC::String::memcpy(user, static_cast<const QC::u8*>(source) + copied, count);

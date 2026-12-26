@@ -23,6 +23,7 @@ namespace QK::App
         image.m_stackFrame = 0;
         image.m_context = 0;
         image.m_initialStack = 0;
+        image.m_returnAddress = 0;
         return QC::Status::Success;
     }
 
@@ -77,6 +78,20 @@ namespace QK::App
         }
         out.m_context = layout.context;
         out.m_initialStack = initialStack;
+        out.m_returnAddress = layout.returnAddress;
         return QC::Status::Success;
+    }
+
+    bool hasExecutableEntryAndReturn(const PreparedImage& image)
+    {
+        if (!image.addressSpace() || !image.m_initialStack || !image.m_returnAddress)
+            return false;
+        auto& vmm = Memory::VMM::instance();
+        QC::VirtAddr returnAddress = 0;
+        return vmm.copyFromUser(image.addressSpace(), &returnAddress, image.m_initialStack,
+                                sizeof(returnAddress)) == QC::Status::Success &&
+               returnAddress == image.m_returnAddress &&
+               vmm.isUserExecutableInAddressSpace(image.addressSpace(), image.entry()) &&
+               vmm.isUserExecutableInAddressSpace(image.addressSpace(), returnAddress);
     }
 }

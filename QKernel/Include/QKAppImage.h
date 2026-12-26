@@ -32,12 +32,14 @@ namespace QK::App
                                        const ContextInput&, Cap::ImageFrame*, QC::usize,
                                        PreparedImage&);
         friend QC::Status releaseImage(PreparedImage&);
+        friend bool hasExecutableEntryAndReturn(const PreparedImage&);
 
         Cap::Image m_image;
         QC::PhysAddr m_contextFrame = 0;
         QC::PhysAddr m_stackFrame = 0;
         QC::VirtAddr m_context = 0;
         QC::VirtAddr m_initialStack = 0;
+        QC::VirtAddr m_returnAddress = 0;
     };
 
     // Stages an inactive image, context and stack; this does not launch a
@@ -50,6 +52,12 @@ namespace QK::App
     QC::Status prepareImage(const QC::u8* bytes, QC::usize size, const ImageLayout& layout,
                             const ContextInput& context, Cap::ImageFrame* frames,
                             QC::usize frameCapacity, PreparedImage& out);
+
+    // Checks the entry byte and saved return target with NX enabled. The
+    // address space must be inactive on every CPU; mappings and the saved
+    // stack word must remain stable through transfer. This does not verify
+    // complete instructions or establish launch safety.
+    bool hasExecutableEntryAndReturn(const PreparedImage& image);
 
     // The address space must be inactive on every CPU.
     QC::Status releaseImage(PreparedImage& image);
