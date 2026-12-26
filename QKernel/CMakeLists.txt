@@ -5,6 +5,7 @@ add_library(QKernel STATIC
     Src/QKInterrupts.cpp
     Src/QKSyscallABI.cpp
     Src/QKCapLoader.cpp
+    Src/QKCapImage.cpp
     Src/QKCommandCenter.cpp
     Src/QKTime.cpp
     Src/QKSystemPump.cpp
@@ -26,5 +27,5 @@ add_library(QKernel STATIC
 )
 
 target_include_directories(QKernel PUBLIC Include)
-target_link_libraries(QKernel PUBLIC QCommon QArch QEvent QFileSystem QNetwork QQuantum QSecurityCenter QGraphics QCQL QWindowing)
+target_link_libraries(QKernel PUBLIC QCommon QArch QEvent QFileSystem QNetwork QQuantum QSecurityCenter QGraphics QCQL QWindowing QKMemory)
 target_compile_options(QKernel PRIVATE ${KERNEL_COMPILE_FLAGS})

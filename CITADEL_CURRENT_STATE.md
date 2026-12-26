@@ -206,7 +206,7 @@ Status labels used below:
 
 ### Memory Management
 - Physical page allocator (PMM): **Partial** (boot initializes a bitmap from Limine's usable ranges; page zero and reserved ranges are not allocatable; bootloader/ACPI reclaimable ranges remain reserved)
-- User address spaces: **Partial** (VMM attaches to Limine's active kernel page tables; created roots share higher-half kernel mappings and support isolated lower-half user page mappings with U/S and W^X checks; process switching, user entry, and CAP segment mapping remain pending)
+- User address spaces: **Partial** (VMM attaches to Limine's active kernel page tables; created roots share higher-half kernel mappings and support isolated lower-half user page mappings with U/S and W^X checks; a CAP segment mapper and opt-in Ring 3 diagnostic exist, but general process switching and app entry remain pending)
 
 ### Storage + Filesystems
 - VFS layer (`QFS::VFS`) + FAT probing/mounting: **Working**
@@ -225,7 +225,7 @@ Status labels used below:
 - Desktop signature gate: **Working** (`DESKTOP.CML` signature verification and PCR 7 measurement remain part of boot; the desktop layout itself is no longer loaded from JSON/CUI-ML/QCQL documents)
 
 ### Native App Platform
-- CAP0 v0.2 structural validation: **Partial** (`QK::Cap::validate` checks the container, ELF64 x86-64 PIE structure, load segments, entry point, and package digest; manifest consumption, mapping, execution, and publisher authentication are not implemented)
+- CAP0 v0.2 structural validation and mapping: **Partial** (`QK::Cap::validate` checks the container and ELF structure; `QK::Cap::mapImage` maps a restricted segment subset into an inactive address space with caller-owned frame records; relocations, manifest consumption, execution, and publisher authentication are not implemented)
 - CAP0 v0.2 packaging: **Partial** (`tools/cap_pack.py` embeds a validated manifest and ELF payload; compilation, relocation, signing, and launch are not implemented)
 - App entry ABI: **Design/Stub** (`QK::App::AppContext` defines the x86-64 v0.1 field layout and entry function type; no launcher populates it yet)
 - Syscall dispatcher: **Design/Stub** (ABI declarations exist; syscall dispatch currently returns `NotImplemented`)

@@ -194,3 +194,20 @@ target_include_directories(test_vmm PRIVATE
     QKMemory/Include
 )
 add_test(NAME vmm COMMAND test_vmm)
+
+add_executable(test_cap_image
+    tools/tests/test_cap_image.cpp
+    QKernel/Src/QKCapImage.cpp
+    QKernel/Src/QKCapLoader.cpp
+    QKMemory/Src/QKMemPMM.cpp
+    QKMemory/Src/QKMemVMM.cpp
+    QKMemory/Src/QKMemTranslator.cpp
+    QCCore/Src/QCSha256.cpp
+    QCCore/Src/QCString.cpp
+)
+target_include_directories(test_cap_image PRIVATE
+    QCCore/Include
+    QKernel/Include
+    QKMemory/Include
+)
+add_test(NAME cap_image COMMAND test_cap_image)

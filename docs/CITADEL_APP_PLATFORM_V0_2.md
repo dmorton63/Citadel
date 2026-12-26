@@ -122,9 +122,20 @@ them.
 The VMM now attaches to the active kernel page tables and can create address
 spaces with shared higher-half kernel mappings and isolated lower-half user
 pages. User mappings require U/S permissions at every page-table level; writable
-executable user pages are rejected. General process switching, application
-user-mode entry, CAP segment mapping, and ownership of mapped application
-frames remain pending.
+executable user pages are rejected. General process switching and application
+user-mode entry remain pending.
+
+`QK::Cap::mapImage` validates a package again and maps its ELF load segments
+into a new inactive address space at a caller-selected load bias. It copies file
+bytes, zeroes the rest of each page, applies user W^X permissions, and records
+owned physical frames in caller-provided storage. `unmapImage` releases the
+page tables and frames; the caller must keep the storage valid and ensure the
+address space is inactive on every CPU. The initial mapper supports at most
+256 program headers, readable load segments, page-disjoint segment ranges, and
+a bias respecting each segment's alignment. Valid CAP packages outside this
+subset can validate but will not map. NX must be enabled before activation.
+Mapping does not parse the manifest, authorize capabilities, apply relocations,
+resolve dependencies, build an app context, or make the image ready to execute.
 
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address
@@ -136,10 +147,9 @@ To run it, configure the build with `cmake -S . -B build -DCITADEL_RING3_SMOKE=O
 run `./build.sh`, then `python3 tools/ring3_qemu_smoke.py`. Disable the flag and
 rebuild afterward for a normal image.
 
-Later loader stages must map validated segments with correct page permissions,
-resolve imports, build process context, enforce manifest capabilities, and
-transfer control to the entry stub. They must not treat a valid digest as a
-publisher signature.
+Later loader stages must resolve imports and relocations, build process context,
+enforce manifest capabilities, and transfer control to the entry stub. They
+must not treat a valid digest as a publisher signature.
 
 Exit behavior:
 - App returns `Int32` status code.

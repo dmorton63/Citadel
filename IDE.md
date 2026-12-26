@@ -672,8 +672,8 @@ This document is the canonical source for OS hooks and runtime integration requi
 
 ## **18. Platform Bring-Up Roadmap Addendum**
 
-- CAP0 v0.2 container/ELF structural validation and packaging are implemented in `QKernel/Include/QKCapLoader.h` and `tools/cap_pack.py`; `QKernel/Include/QKAppABI.h` defines the app entry context layout. Manifest consumption, ELF mapping, and process launch remain pending.
-- VMM now attaches to Limine's active kernel page tables and supports isolated lower-half user mappings; implement process switching/user entry before mapping CAP segments.
+- CAP0 v0.2 structural validation and packaging are implemented in `QKernel/Include/QKCapLoader.h` and `tools/cap_pack.py`. `QKernel/Include/QKCapImage.h` maps a restricted ELF subset into a new inactive address space; relocation, manifest consumption, and process launch remain pending.
+- VMM attaches to Limine's active kernel page tables and supports isolated lower-half user mappings; general process switching and user entry remain pending.
 - Implement syscall families (FileSystem + Time first).
 - Implement syscall dispatcher and wrappers from `docs/CITADEL_SYSCALL_ABI_V0_1.md`.
 - Implement runtime adapters for `core.fs` and `core.time`.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PACKER = ROOT / "tools" / "cap_pack.py"
 VALIDATOR = Path(os.environ.get("CITADEL_CAP_VALIDATOR", ROOT / "build" / "test_cap_loader"))
+MAPPER = Path(os.environ.get("CITADEL_CAP_MAPPER", ROOT / "build" / "test_cap_image"))
 HEADER = struct.Struct("<4sHHIIIQQQQQII32s28s")
 ELF_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
 MANIFEST = {
@@ -115,6 +117,25 @@ class CapPackTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(validation.returncode, 0, validation.stderr)
+
+    def test_compiler_elf_maps_from_generated_package(self) -> None:
+        compiler = shutil.which("cc")
+        if not MAPPER.is_file() or not compiler:
+            self.skipTest("CAP mapper or C compiler not found")
+        compiled = subprocess.run(
+            [compiler, "-fPIC", "-nostdlib", "-shared", "-Wl,-e,_citadel_app_entry",
+             "-Wl,-z,max-page-size=4096", "-x", "c", "-", "-o", str(self.elf)],
+            input="int _citadel_app_entry(void *ctx) { (void)ctx; return 0; }\n",
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        result = self.run_packer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mapped = subprocess.run(
+            [str(MAPPER), "--map", str(self.output)],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(mapped.returncode, 0, mapped.stderr)
 
     def test_rejects_invalid_manifest_without_replacing_output(self) -> None:
         self.output.write_bytes(b"keep")

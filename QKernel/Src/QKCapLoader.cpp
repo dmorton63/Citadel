@@ -1,4 +1,5 @@
 #include "QKCapLoader.h"
+#include "QKCapElfInternal.h"
 
 #include "QCSha256.h"
 
@@ -22,25 +23,9 @@ namespace QK::Cap
         constexpr QC::u32 kPfRead = 1u << 2;
         constexpr QC::u32 kKnownProgramFlags = kPfRead | kPfWrite | kPfExecute;
 
-        QC::u16 readU16(const QC::u8* bytes)
-        {
-            return static_cast<QC::u16>(bytes[0]) |
-                   static_cast<QC::u16>(static_cast<QC::u16>(bytes[1]) << 8);
-        }
-
-        QC::u32 readU32(const QC::u8* bytes)
-        {
-            return static_cast<QC::u32>(bytes[0]) |
-                   (static_cast<QC::u32>(bytes[1]) << 8) |
-                   (static_cast<QC::u32>(bytes[2]) << 16) |
-                   (static_cast<QC::u32>(bytes[3]) << 24);
-        }
-
-        QC::u64 readU64(const QC::u8* bytes)
-        {
-            return static_cast<QC::u64>(readU32(bytes)) |
-                   (static_cast<QC::u64>(readU32(bytes + 4)) << 32);
-        }
+        using Detail::readU16;
+        using Detail::readU32;
+        using Detail::readU64;
 
         bool rangeWithin(QC::u64 offset, QC::u64 length, QC::u64 total)
         {
