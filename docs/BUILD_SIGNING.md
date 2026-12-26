@@ -5,7 +5,8 @@ This document describes what Citadel’s build pipeline currently **packages and
 ## Where This Happens
 
 - Build script: [build.sh](../build.sh)
-- Ramdisk source tree: `ramdisk/` (copied into a FAT32 image as part of `build.sh`)
+- Ramdisk source tree: `ramdisk/` (copied into a FAT32 image with 512-byte
+  clusters and a minimum size of 33 MiB as part of `build.sh`)
 
 ## Why 8.3 Names Matter
 

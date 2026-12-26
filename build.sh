@@ -300,16 +300,15 @@ if [ -d "${RAMDISK_DIR}" ]; then
     # quickly once wallpapers/assets are added, causing silent mcopy failures.
     RAMDISK_SRC_MB=$(du -sm "${RAMDISK_DIR}" | awk '{print $1}')
     RAMDISK_MB=$((RAMDISK_SRC_MB + 8))
-    if [ "${RAMDISK_MB}" -lt 16 ]; then
-        RAMDISK_MB=16
+    # 33 MiB allows at least 65,525 FAT32 data clusters at 512 bytes each.
+    if [ "${RAMDISK_MB}" -lt 33 ]; then
+        RAMDISK_MB=33
     fi
 
-    echo -e "${CYAN}      Ramdisk size: ${RAMDISK_MB}MB (src=${RAMDISK_SRC_MB}MB + 8MB)${NC}"
+    echo -e "${CYAN}      Ramdisk size: ${RAMDISK_MB}MB (src=${RAMDISK_SRC_MB}MB + 8MB, minimum 33MB)${NC}"
     RAMDISK_T0=$(date +%s)
     dd if=/dev/zero of="${RAMDISK_TEMP}" bs=1M count=0 seek="${RAMDISK_MB}" status=none
-    # Use a larger cluster size to reduce FAT traversal overhead when reading large assets
-    # (e.g., wallpapers). Default formatting can choose 512B clusters, which is very slow.
-    mkfs.fat -F 32 -s 8 -n CITADELRD "${RAMDISK_TEMP}" >/dev/null
+    mkfs.fat -F 32 -S 512 -s 1 -n CITADELRD "${RAMDISK_TEMP}" >/dev/null
     if compgen -G "${RAMDISK_DIR}/*" >/dev/null; then
         echo -e "${CYAN}      Copying ramdisk/ contents into image...${NC}"
         if ! mcopy -s -i "${RAMDISK_TEMP}" ${RAMDISK_DIR}/* :: >/dev/null 2>&1; then
