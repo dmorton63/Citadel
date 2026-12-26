@@ -165,6 +165,9 @@ def validate_transcript(
             raise ValueError("single-CPU run unexpectedly completed AP work")
         return
 
+    if {slot[0] for slot in slots} != set(range(1, cpus)):
+        raise ValueError("AP logical CPU indices are not the expected contiguous range")
+
     selftest = SELFTEST_PATTERN.search(transcript)
     if not selftest:
         raise ValueError("smpselftest status did not report pass")

@@ -183,6 +183,17 @@ target_include_directories(test_app_context PRIVATE
 )
 add_test(NAME app_context COMMAND test_app_context)
 
+add_executable(test_smp_topology
+    tools/tests/test_smp_topology.cpp
+    kernel/Boot/Limine/QKBootLimineRequests.cpp
+)
+target_include_directories(test_smp_topology PRIVATE
+    QCCore/Include
+    kernel
+    limine
+)
+add_test(NAME smp_topology COMMAND test_smp_topology)
+
 add_executable(test_pmm
     tools/tests/test_pmm.cpp
     QKMemory/Src/QKMemPMM.cpp

@@ -20,6 +20,7 @@ namespace QKBoot
 
     struct SmpCpuStatusEntry
     {
+        // Logical CPU index; BSP is 0, APs start at 1.
         QC::u32 cpuIndex = 0;
         QC::u32 lapicId = 0;
         bool online = false;

@@ -25,6 +25,27 @@ namespace QK::Boot::Limine
         QC::u64 KernelVirtBase = 0;
     };
 
+    struct FApAssignment
+    {
+        limine_mp_info *cpu = nullptr;
+        QC::u32 cpuIndex = 0;
+    };
+
+    enum class EMpTopologyError
+    {
+        None,
+        InvalidResponse,
+        MissingBsp,
+        DuplicateLapicId,
+        TooManyAps,
+    };
+
+    // Reserve logical CPU 0 for the BSP; AP indices are independent of firmware IDs.
+    // On error count is zero and assignments may be partially written.
+    EMpTopologyError BuildApAssignments(const limine_mp_response *response,
+                                        FApAssignment *assignments, QC::usize capacity,
+                                        QC::usize &count);
+
     const limine_hhdm_response *GetHhdmResponse(QC::u64 HhdmRequest[]);
     const FKernelAddressResponse *GetKernelAddressResponse(QC::u64 KernelAddressRequest[]);
     const limine_memmap_response *GetMemmapResponse(QC::u64 MemmapRequest[]);

@@ -149,6 +149,10 @@ rejects an invalid context. The diagnostic verifies cleanup. Each diagnostic
 runs twice and the test gates are removed afterward. This is not a process
 launcher, general fault handling, or a production syscall entry point;
 `Process.Self` still returns NotImplemented.
+The BSP uses logical CPU index 0 and APs use distinct indices starting at 1,
+independent of firmware processor IDs. Invalid topology or more than 255 APs
+disables AP startup. Per-process kernel-stack management and SMP-safe user-mode
+entry remain pending.
 To run it, configure the build with `cmake -S . -B build -DCITADEL_RING3_SMOKE=ON`,
 run `./build.sh`, then `python3 tools/ring3_qemu_smoke.py`. Disable the flag and
 rebuild afterward for a normal image.

@@ -16,6 +16,45 @@ namespace
 
 namespace QK::Boot::Limine
 {
+    EMpTopologyError BuildApAssignments(const limine_mp_response *response,
+                                        FApAssignment *assignments, QC::usize capacity,
+                                        QC::usize &count)
+    {
+        count = 0;
+        if (!response || !response->cpus || response->cpu_count == 0 || capacity > 0xffffffffu ||
+            (!assignments && capacity != 0))
+            return EMpTopologyError::InvalidResponse;
+
+        QC::usize assigned = 0;
+        bool foundBsp = false;
+        for (QC::u64 i = 0; i < response->cpu_count; ++i)
+        {
+            limine_mp_info *cpu = response->cpus[i];
+            if (!cpu)
+                continue;
+            if (cpu->lapic_id == response->bsp_lapic_id)
+            {
+                if (foundBsp)
+                    return EMpTopologyError::DuplicateLapicId;
+                foundBsp = true;
+                continue;
+            }
+            for (QC::usize j = 0; j < assigned; ++j)
+            {
+                if (assignments[j].cpu->lapic_id == cpu->lapic_id)
+                    return EMpTopologyError::DuplicateLapicId;
+            }
+            if (assigned >= capacity)
+                return EMpTopologyError::TooManyAps;
+            assignments[assigned] = {cpu, static_cast<QC::u32>(assigned + 1)};
+            ++assigned;
+        }
+        if (!foundBsp)
+            return EMpTopologyError::MissingBsp;
+        count = assigned;
+        return EMpTopologyError::None;
+    }
+
     const limine_hhdm_response *GetHhdmResponse(QC::u64 HhdmRequest[])
     {
         return GetResponse<limine_hhdm_response>(HhdmRequest);

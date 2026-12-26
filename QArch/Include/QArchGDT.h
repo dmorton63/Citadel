@@ -59,8 +59,9 @@ namespace QArch
         bool initialize(QC::u32 cpuIndex = 0);
         bool load(QC::u32 cpuIndex = 0);
 
-        // A zero stack clears RSP0; install a valid stack before entering user mode.
-        bool setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex = 0);
+        // Caller must select the correct CPU and synchronize updates. A zero stack
+        // clears RSP0; install a valid stack before entering user mode.
+        bool setKernelStack(QC::VirtAddr stack, QC::u32 cpuIndex);
 
         // Segment selectors
         static constexpr QC::u16 KERNEL_CODE = 0x08;

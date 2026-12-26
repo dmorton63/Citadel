@@ -78,7 +78,8 @@ namespace
         QC::u32 taskIndex = 0;
     };
 
-    static constexpr QC::usize kMaxApBootSlots = 256;
+    static_assert(QArch::GDT::MAX_CPUS == QK::kTaskManagerMaxCpus);
+    static constexpr QC::usize kMaxApBootSlots = QK::kTaskManagerMaxCpus - 1;
     static constexpr QC::u32 kSmpSelfTestTaskCount = 3;
     static constexpr QC::u64 kSmpSelfTestSpinTimeoutMs = 2000;
     static ApBootSlot g_ApBootSlots[kMaxApBootSlots]{};
@@ -487,7 +488,6 @@ namespace
             {
                 slot->state = static_cast<QC::u32>(QKBoot::SmpCpuState::Initializing);
                 slot->lapicId = cpu->lapic_id;
-                slot->cpuIndex = cpu->processor_id;
                 slot->idleHeartbeats = 0;
                 slot->timerHookTicks = 0;
                 slot->schedulerHookKicks = 0;
@@ -503,8 +503,8 @@ namespace
         }
 
         // AP-local descriptor state and SIMD state are required before broader kernel work.
-        if (!cpu || !QArch::GDT::instance().initialize(cpu->processor_id) ||
-            !QArch::GDT::instance().load(cpu->processor_id))
+        if (!cpu || !slot || !QArch::GDT::instance().initialize(slot->cpuIndex) ||
+            !QArch::GDT::instance().load(slot->cpuIndex))
         {
             for (;;)
                 asm volatile("cli; hlt" ::: "memory");
@@ -566,27 +566,49 @@ namespace
         }
 
         const QC::u64 totalCpus = mp->cpu_count;
-        const QC::u32 bspLapicId = mp->bsp_lapic_id;
         __atomic_store_n(&g_SmpTotalCpus, totalCpus, __ATOMIC_SEQ_CST);
         __atomic_store_n(&g_ApOnlineCount, 0u, __ATOMIC_SEQ_CST);
 
+        QK::Boot::Limine::FApAssignment assignments[kMaxApBootSlots]{};
         QC::usize slotCount = 0;
-        QC::u64 targetAps = 0;
-        for (QC::u64 i = 0; i < totalCpus; ++i)
+        const auto topologyError = QK::Boot::Limine::BuildApAssignments(
+            mp, assignments, kMaxApBootSlots, slotCount);
+        if (topologyError != QK::Boot::Limine::EMpTopologyError::None)
         {
-            limine_mp_info *cpu = mp->cpus[i];
-            if (!cpu)
-                continue;
-            if (cpu->lapic_id == bspLapicId)
-                continue;
+            __atomic_store_n(&g_SmpTargetAps, 0ull, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&g_ApSlotCount, 0u, __ATOMIC_SEQ_CST);
+            if (Log)
+            {
+                Log("SMP: AP startup disabled: ");
+                switch (topologyError)
+                {
+                case QK::Boot::Limine::EMpTopologyError::InvalidResponse:
+                    Log("invalid MP response\r\n");
+                    break;
+                case QK::Boot::Limine::EMpTopologyError::MissingBsp:
+                    Log("BSP missing from MP response\r\n");
+                    break;
+                case QK::Boot::Limine::EMpTopologyError::DuplicateLapicId:
+                    Log("duplicate local APIC ID\r\n");
+                    break;
+                case QK::Boot::Limine::EMpTopologyError::TooManyAps:
+                    Log("too many APs for available CPU slots\r\n");
+                    break;
+                case QK::Boot::Limine::EMpTopologyError::None:
+                    break;
+                }
+            }
+            return;
+        }
 
-            if (slotCount >= kMaxApBootSlots)
-                continue;
-
-            ApBootSlot &slot = g_ApBootSlots[slotCount++];
+        const QC::u64 targetAps = slotCount;
+        for (QC::usize i = 0; i < slotCount; ++i)
+        {
+            limine_mp_info *cpu = assignments[i].cpu;
+            ApBootSlot &slot = g_ApBootSlots[i];
             slot.state = static_cast<QC::u32>(QKBoot::SmpCpuState::Launching);
             slot.lapicId = cpu->lapic_id;
-            slot.cpuIndex = cpu->processor_id;
+            slot.cpuIndex = assignments[i].cpuIndex;
             slot.online = 0;
             slot.idleHeartbeats = 0;
             slot.timerHookTicks = 0;
@@ -597,8 +619,7 @@ namespace
             slot.workItemsCompleted = 0;
             slot.workChecksum = 0;
             cpu->extra_argument = static_cast<QC::u64>(reinterpret_cast<QC::uptr>(&slot));
-            cpu->goto_address = &QKBootApEntry;
-            ++targetAps;
+            __atomic_store_n(&cpu->goto_address, &QKBootApEntry, __ATOMIC_RELEASE);
         }
 
         __atomic_store_n(&g_SmpTargetAps, targetAps, __ATOMIC_SEQ_CST);

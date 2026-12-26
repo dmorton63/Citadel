@@ -117,7 +117,7 @@ bool QKBootRunRing3Smoke()
         if (vmm.mapInAddressSpace(space, kCode, code, codeFlags) == QC::Status::Success &&
             vmm.mapInAddressSpace(space, kStack, stack, stackFlags) == QC::Status::Success &&
             QArch::GDT::instance().setKernelStack(
-                reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack))))
+                reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
         {
             interrupts.registerHandler(kSyscallVector, syscallHandler);
             interrupts.registerHandler(kExitVector, badExitHandler);
@@ -141,7 +141,7 @@ bool QKBootRunRing3Smoke()
             idt.setEntry(kExitVector, 0, 0, 0);
             interrupts.unregisterHandler(kSyscallVector);
             interrupts.unregisterHandler(kExitVector);
-            if (!QArch::GDT::instance().setKernelStack(0))
+            if (!QArch::GDT::instance().setKernelStack(0, 0))
                 ok = false;
         }
     }

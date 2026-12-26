@@ -100,7 +100,7 @@ namespace
         *reinterpret_cast<QC::u64*>(stack + (kStackTop - kStack) - 8) = kTrampoline;
 
         if (!QArch::GDT::instance().setKernelStack(
-                reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack))))
+                reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
             return false;
         interrupts.registerHandler(kExitVector, badExitHandler);
         idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
@@ -121,7 +121,7 @@ namespace
         }
         idt.setEntry(kExitVector, 0, 0, 0);
         interrupts.unregisterHandler(kExitVector);
-        if (!QArch::GDT::instance().setKernelStack(0))
+        if (!QArch::GDT::instance().setKernelStack(0, 0))
             ok = false;
         return ok;
     }
