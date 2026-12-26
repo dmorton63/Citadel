@@ -1,6 +1,10 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <vector>
 
 #include "QKMemPMM.h"
 #include "QKMemPaging.h"
@@ -157,6 +161,45 @@ int main()
     pmm.freePage(userFrame);
     pmm.freePage(codeFrame);
     assert(pmm.freePages() == beforeFrameFree + 2);
+
+    const QC::usize baseline = pmm.freePages();
+    const QC::PhysAddr ownedSpace = vmm.createAddressSpace();
+    assert(ownedSpace != 0);
+    const QC::VirtAddr addresses[] = {0x400000, 0x402000, 0x8000000000ull};
+    QC::PhysAddr ownedFrames[3]{};
+    for (QC::usize i = 0; i < 3; ++i)
+    {
+        ownedFrames[i] = pmm.allocatePage();
+        assert(ownedFrames[i] != 0);
+        phys_to_virt<QC::u8>(ownedFrames[i])[0] = static_cast<QC::u8>(i + 1);
+        assert(vmm.mapInAddressSpace(ownedSpace, addresses[i], ownedFrames[i], userDataFlags) ==
+               QC::Status::Success);
+        assert(vmm.translateInAddressSpace(ownedSpace, addresses[i]) == ownedFrames[i]);
+    }
+    assert(vmm.destroyAddressSpace(ownedSpace) == QC::Status::Success);
+    assert(pmm.freePages() == baseline - 3);
+
+    std::vector<QC::PhysAddr> availableFrames;
+    while (pmm.freePages() > 0)
+    {
+        const QC::PhysAddr page = pmm.allocatePage();
+        assert(page != 0);
+        for (QC::PhysAddr owned : ownedFrames)
+            assert(page != owned);
+        availableFrames.push_back(page);
+    }
+    for (QC::usize i = 0; i < 3; ++i)
+        assert(phys_to_virt<QC::u8>(ownedFrames[i])[0] == i + 1);
+    for (QC::PhysAddr page : availableFrames)
+        pmm.freePage(page);
+    for (QC::PhysAddr owned : ownedFrames)
+    {
+        const QC::usize beforeFree = pmm.freePages();
+        pmm.freePage(owned);
+        assert(pmm.freePages() == beforeFree + 1);
+    }
+    assert(pmm.freePages() == baseline);
+
     pmm.freePage(kernelPDPT);
     pmm.freePage(kernelPML4);
 

@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -200,6 +203,54 @@ int main(int argc, char** argv)
     assert(QK::Cap::unmapImage(image) == QC::Status::Success);
     assert(image.addressSpace() == 0 && image.frameCount() == 0 && pmm.freePages() == baseline);
     assert(QK::Cap::unmapImage(image) == QC::Status::InvalidParam);
+
+    assert(QK::Cap::mapImage(package.data(), package.size(), kBias, frames, 3, image) ==
+           QC::Status::Success);
+    QC::PhysAddr imageFrames[3]{};
+    QC::PhysAddr extraFrames[3]{};
+    const QC::VirtAddr extraAddresses[] = {0x405000, 0x406000, 0x408000};
+    for (QC::usize i = 0; i < 3; ++i)
+    {
+        imageFrames[i] = frames[i].physical;
+        extraFrames[i] = pmm.allocatePage();
+        assert(extraFrames[i] != 0);
+        phys_to_virt<QC::u8>(extraFrames[i])[0] = static_cast<QC::u8>(i + 1);
+        assert(vmm.mapInAddressSpace(image.addressSpace(), extraAddresses[i], extraFrames[i],
+                                     dataFlags) == QC::Status::Success);
+        assert(vmm.translateInAddressSpace(image.addressSpace(), extraAddresses[i]) ==
+               extraFrames[i]);
+    }
+    assert(QK::Cap::unmapImage(image) == QC::Status::Success);
+    assert(image.addressSpace() == 0 && image.frameCount() == 0);
+    assert(pmm.freePages() == baseline - 3);
+    bool imageFrameReused[3]{};
+    std::vector<QC::PhysAddr> availableFrames;
+    while (pmm.freePages() > 0)
+    {
+        const QC::PhysAddr page = pmm.allocatePage();
+        assert(page != 0);
+        for (QC::usize i = 0; i < 3; ++i)
+        {
+            assert(page != extraFrames[i]);
+            if (page == imageFrames[i])
+                imageFrameReused[i] = true;
+        }
+        availableFrames.push_back(page);
+    }
+    for (QC::usize i = 0; i < 3; ++i)
+    {
+        assert(imageFrameReused[i] && frames[i].physical == 0);
+        assert(phys_to_virt<QC::u8>(extraFrames[i])[0] == i + 1);
+    }
+    for (QC::PhysAddr page : availableFrames)
+        pmm.freePage(page);
+    for (QC::PhysAddr page : extraFrames)
+    {
+        const QC::usize beforeFree = pmm.freePages();
+        pmm.freePage(page);
+        assert(pmm.freePages() == beforeFree + 1);
+    }
+    assert(pmm.freePages() == baseline);
 
     assert(QK::Cap::mapImage(package.data(), package.size(), kBias, frames, 2, image) ==
            QC::Status::OutOfMemory);
