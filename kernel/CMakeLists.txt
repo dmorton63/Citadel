@@ -43,7 +43,27 @@ add_executable(citadel_kernel
 set_source_files_properties(QKBoot.asm PROPERTIES LANGUAGE ASM_NASM)
 target_sources(citadel_kernel PRIVATE QKBoot.asm)
 if(CITADEL_RING3_SMOKE)
-    target_sources(citadel_kernel PRIVATE Boot/Arch/QKBootRing3Smoke.cpp Boot/Arch/QKBootRing3Smoke.asm)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(CAP_SMOKE_DIR "${PROJECT_SOURCE_DIR}/tools/tests")
+    set(CAP_SMOKE_BLOB "${CMAKE_CURRENT_BINARY_DIR}/cap_qemu_blob.o")
+    add_custom_command(
+        OUTPUT "${CAP_SMOKE_BLOB}"
+        COMMAND "${CMAKE_ASM_NASM_COMPILER}" -f elf64 -o cap_qemu_app.o "${CAP_SMOKE_DIR}/cap_qemu_app.asm"
+        COMMAND "${CMAKE_LINKER}" -shared -T "${CAP_SMOKE_DIR}/cap_qemu_app.ld" -o cap_qemu_app.elf cap_qemu_app.o
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/cap_pack.py"
+                --elf cap_qemu_app.elf --manifest "${CAP_SMOKE_DIR}/cap_qemu_app.manifest.json"
+                --output cap_qemu_app.cap
+        COMMAND "${CMAKE_ASM_NASM_COMPILER}" -f elf64 "-I${CMAKE_CURRENT_BINARY_DIR}/"
+                -o cap_qemu_blob.o "${CAP_SMOKE_DIR}/cap_qemu_blob.asm"
+        DEPENDS "${CAP_SMOKE_DIR}/cap_qemu_app.asm" "${CAP_SMOKE_DIR}/cap_qemu_app.ld"
+                "${CAP_SMOKE_DIR}/cap_qemu_app.manifest.json" "${CAP_SMOKE_DIR}/cap_qemu_blob.asm"
+                "${PROJECT_SOURCE_DIR}/tools/cap_pack.py"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM
+    )
+    set_source_files_properties("${CAP_SMOKE_BLOB}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+    target_sources(citadel_kernel PRIVATE Boot/Arch/QKBootRing3Smoke.cpp Boot/Arch/QKBootRing3Smoke.asm
+                   Boot/Arch/QKBootCapSmoke.cpp "${CAP_SMOKE_BLOB}")
     set_source_files_properties(Boot/Arch/QKBootRing3Smoke.asm PROPERTIES LANGUAGE ASM_NASM)
     target_compile_definitions(citadel_kernel PRIVATE CITADEL_RING3_SMOKE=1)
 endif()

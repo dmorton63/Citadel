@@ -44,6 +44,7 @@
 
 #ifdef CITADEL_RING3_SMOKE
 extern bool QKBootRunRing3Smoke();
+extern bool QKBootRunCapSmoke();
 #endif
 
 namespace
@@ -2893,6 +2894,15 @@ namespace QKBoot
             }
             if (g_Log)
                 g_Log("Ring3 smoke: PASS\r\n");
+            if (!QKBootRunCapSmoke())
+            {
+                if (g_Log)
+                    g_Log("CAP image smoke: FAIL\r\n");
+                for (;;)
+                    asm volatile("cli; hlt" ::: "memory");
+            }
+            if (g_Log)
+                g_Log("CAP image smoke: PASS\r\n");
         }
 #endif
 

@@ -141,8 +141,10 @@ A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address
 space, makes two test-only `int 0x80` calls to the existing stub dispatcher,
 and verifies the user interrupt frame, register restoration, and page cleanup.
-The test gates are removed afterward. This is not a process launcher or a
-production syscall entry point; `Process.Self` still returns NotImplemented.
+It also maps a packer-generated CAP image, checks segment permissions and
+contents in its active address space, and verifies cleanup. Each diagnostic runs
+twice. The test gates are removed afterward. This is not a process launcher or
+a production syscall entry point; `Process.Self` still returns NotImplemented.
 To run it, configure the build with `cmake -S . -B build -DCITADEL_RING3_SMOKE=ON`,
 run `./build.sh`, then `python3 tools/ring3_qemu_smoke.py`. Disable the flag and
 rebuild afterward for a normal image.
