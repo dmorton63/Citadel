@@ -1,12 +1,22 @@
+#include "QArchGDT.h"
+#include "QArchIDT.h"
+#include "QKAppABI.h"
 #include "QKCapImage.h"
 #include "QCLogger.h"
+#include "QCString.h"
+#include "QKInterrupts.h"
 #include "QKMemPMM.h"
+#include "QKMemTranslator.h"
 #include "QKMemVMM.h"
 
 extern "C"
 {
     extern const QC::u8 QKCapSmokePackage[];
     extern const QC::u8 QKCapSmokePackageEnd[];
+    QC::i32 QKCapSmokeEnter(QC::VirtAddr entry, QC::VirtAddr stack, QC::VirtAddr context);
+    void QKCapSmokeExit();
+    extern const QC::u8 QKCapSmokeTrampoline[];
+    extern const QC::u8 QKCapSmokeTrampolineEnd[];
 }
 
 namespace
@@ -14,8 +24,17 @@ namespace
     constexpr QC::VirtAddr kBias = 0x400000;
     constexpr QC::VirtAddr kCode = kBias + 0x1000;
     constexpr QC::VirtAddr kData = kBias + 0x3000;
-    constexpr QC::u8 kExpectedCode[] = {0xb8, 42, 0, 0, 0, 0xc3};
+    constexpr QC::VirtAddr kTrampoline = 0x405000;
+    constexpr QC::VirtAddr kContext = 0x406000;
+    constexpr QC::VirtAddr kStack = 0x408000;
+    constexpr QC::VirtAddr kStackTop = 0x408ff0;
+    constexpr QC::u8 kExitVector = 129;
+    constexpr QC::u8 kExpectedCode[] = {0x48, 0x89, 0xe0, 0x83, 0xe0, 0x0f};
     constexpr QC::u8 kExpectedData[] = {0x12, 0x34, 0x56, 0x78};
+    alignas(16) QC::u8 g_entryStack[16384];
+
+    static_assert(QArch::GDT::USER_CODE == 0x1b);
+    static_assert(QArch::GDT::USER_DATA == 0x23);
 
     [[noreturn]] void stop()
     {
@@ -32,6 +51,84 @@ namespace
         }
         return true;
     }
+
+    void badExitHandler(QK::InterruptFrame*)
+    {
+        QC_LOG_FATAL("CapSmoke", "Invalid diagnostic completion frame");
+        stop();
+    }
+
+    // Extra frames remain owned by the caller until the image is destroyed.
+    bool runEntry(const QK::Cap::Image& image, QC::PhysAddr (&pages)[3])
+    {
+        using namespace QK::Memory;
+        auto& pmm = PMM::instance();
+        auto& vmm = VMM::instance();
+        auto& idt = QArch::IDT::instance();
+        auto& interrupts = QK::InterruptManager::instance();
+        const QC::VirtAddr addresses[] = {kTrampoline, kContext, kStack};
+        const PageFlags flags[] = {
+            PageFlags::Present | PageFlags::User,
+            PageFlags::Present | PageFlags::User | PageFlags::NoExecute,
+            PageFlags::Present | PageFlags::User | PageFlags::Writable | PageFlags::NoExecute
+        };
+        for (QC::usize i = 0; i < 3; ++i)
+        {
+            pages[i] = pmm.allocatePage();
+            if (!pages[i])
+                return false;
+            QC::String::memset(phys_to_virt<void>(pages[i]), 0, PAGE_SIZE);
+            if (vmm.mapInAddressSpace(image.addressSpace(), addresses[i], pages[i], flags[i]) !=
+                QC::Status::Success)
+                return false;
+        }
+
+        const QC::usize trampolineSize = reinterpret_cast<QC::VirtAddr>(QKCapSmokeTrampolineEnd) -
+                                        reinterpret_cast<QC::VirtAddr>(QKCapSmokeTrampoline);
+        if (trampolineSize > PAGE_SIZE)
+            return false;
+        QC::String::memcpy(phys_to_virt<void>(pages[0]), QKCapSmokeTrampoline, trampolineSize);
+        auto* contextPage = phys_to_virt<QC::u8>(pages[1]);
+        auto* context = reinterpret_cast<QK::App::AppContext*>(contextPage);
+        context->argc = 1;
+        context->argv = reinterpret_cast<const char* const*>(kContext + 0x100);
+        context->envc = 1;
+        context->envv = reinterpret_cast<const char* const*>(kContext + 0x110);
+        context->cwd = reinterpret_cast<const char*>(kContext + 0x140);
+        *reinterpret_cast<QC::u64*>(contextPage + 0x100) = kContext + 0x120;
+        *reinterpret_cast<QC::u64*>(contextPage + 0x110) = kContext + 0x130;
+        QC::String::memcpy(contextPage + 0x120, "cap-smoke", sizeof("cap-smoke"));
+        QC::String::memcpy(contextPage + 0x130, "MODE=test", sizeof("MODE=test"));
+        QC::String::memcpy(contextPage + 0x140, "/", sizeof("/"));
+        auto* stack = phys_to_virt<QC::u8>(pages[2]);
+        *reinterpret_cast<QC::u64*>(stack + (kStackTop - kStack) - 8) = kTrampoline;
+
+        if (!QArch::GDT::instance().setKernelStack(
+                reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack))))
+            return false;
+        interrupts.registerHandler(kExitVector, badExitHandler);
+        idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
+                     QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT);
+        bool ok = false;
+        const QC::PhysAddr original = vmm.currentAddressSpace();
+        if (vmm.switchAddressSpace(image.addressSpace()) == QC::Status::Success)
+        {
+            const QC::i32 result = QKCapSmokeEnter(image.entry(), kStackTop - 8, kContext);
+            context->argc = 0;
+            const QC::i32 rejected = QKCapSmokeEnter(image.entry(), kStackTop - 8, kContext);
+            if (vmm.switchAddressSpace(original) != QC::Status::Success)
+            {
+                QC_LOG_FATAL("CapSmoke", "Could not restore kernel address space");
+                stop();
+            }
+            ok = result == 42 && rejected == -1;
+        }
+        idt.setEntry(kExitVector, 0, 0, 0);
+        interrupts.unregisterHandler(kExitVector);
+        if (!QArch::GDT::instance().setKernelStack(0))
+            ok = false;
+        return ok;
+    }
 }
 
 bool QKBootRunCapSmoke()
@@ -44,6 +141,7 @@ bool QKBootRunCapSmoke()
     const QC::usize packageSize = reinterpret_cast<QC::VirtAddr>(QKCapSmokePackageEnd) -
                                   reinterpret_cast<QC::VirtAddr>(QKCapSmokePackage);
     QK::Cap::ImageFrame frames[8]{};
+    QC::PhysAddr entryPages[3]{};
     QK::Cap::Image image;
     const QC::Status status =
         QK::Cap::mapImage(QKCapSmokePackage, packageSize, kBias, frames, 8, image);
@@ -93,10 +191,18 @@ bool QKBootRunCapSmoke()
         ok = false;
     }
 
+    if (ok)
+        ok = runEntry(image, entryPages);
+
     if (QK::Cap::unmapImage(image) != QC::Status::Success)
     {
         QC_LOG_FATAL("CapSmoke", "Could not clean up diagnostic image");
         stop();
+    }
+    for (QC::PhysAddr page : entryPages)
+    {
+        if (page)
+            pmm.freePage(page);
     }
     if (pmm.freePages() != before)
     {
@@ -104,6 +210,6 @@ bool QKBootRunCapSmoke()
         ok = false;
     }
     if (!ok)
-        QC_LOG_ERROR("CapSmoke", "Mapped content, permissions, or address space mismatch");
+        QC_LOG_ERROR("CapSmoke", "Mapping or user entry diagnostic failed");
     return ok;
 }

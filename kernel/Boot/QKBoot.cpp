@@ -2897,12 +2897,12 @@ namespace QKBoot
             if (!QKBootRunCapSmoke())
             {
                 if (g_Log)
-                    g_Log("CAP image smoke: FAIL\r\n");
+                    g_Log("CAP image and entry smoke: FAIL\r\n");
                 for (;;)
                     asm volatile("cli; hlt" ::: "memory");
             }
             if (g_Log)
-                g_Log("CAP image smoke: PASS\r\n");
+                g_Log("CAP image and entry smoke: PASS\r\n");
         }
 #endif
 

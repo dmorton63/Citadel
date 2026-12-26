@@ -63,8 +63,9 @@ if(CITADEL_RING3_SMOKE)
     )
     set_source_files_properties("${CAP_SMOKE_BLOB}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
     target_sources(citadel_kernel PRIVATE Boot/Arch/QKBootRing3Smoke.cpp Boot/Arch/QKBootRing3Smoke.asm
-                   Boot/Arch/QKBootCapSmoke.cpp "${CAP_SMOKE_BLOB}")
-    set_source_files_properties(Boot/Arch/QKBootRing3Smoke.asm PROPERTIES LANGUAGE ASM_NASM)
+                   Boot/Arch/QKBootCapSmoke.cpp Boot/Arch/QKBootCapSmoke.asm "${CAP_SMOKE_BLOB}")
+    set_source_files_properties(Boot/Arch/QKBootRing3Smoke.asm Boot/Arch/QKBootCapSmoke.asm
+                                PROPERTIES LANGUAGE ASM_NASM)
     target_compile_definitions(citadel_kernel PRIVATE CITADEL_RING3_SMOKE=1)
 endif()
 
