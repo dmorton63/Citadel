@@ -4,6 +4,7 @@ add_library(QKernel STATIC
     Src/QKScheduler.cpp
     Src/QKInterrupts.cpp
     Src/QKSyscallABI.cpp
+    Src/QKAppContext.cpp
     Src/QKCapLoader.cpp
     Src/QKCapImage.cpp
     Src/QKCommandCenter.cpp

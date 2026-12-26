@@ -1,6 +1,7 @@
 #include "QArchGDT.h"
 #include "QArchIDT.h"
 #include "QKAppABI.h"
+#include "QKAppContext.h"
 #include "QKCapImage.h"
 #include "QCLogger.h"
 #include "QCString.h"
@@ -89,17 +90,12 @@ namespace
             return false;
         QC::String::memcpy(phys_to_virt<void>(pages[0]), QKCapSmokeTrampoline, trampolineSize);
         auto* contextPage = phys_to_virt<QC::u8>(pages[1]);
+        const char* argv[] = {"cap-smoke"};
+        const char* envv[] = {"MODE=test"};
+        const QK::App::ContextInput input{1, argv, 1, envv, "/"};
+        if (QK::App::buildContextPage(contextPage, PAGE_SIZE, kContext, input) != QC::Status::Success)
+            return false;
         auto* context = reinterpret_cast<QK::App::AppContext*>(contextPage);
-        context->argc = 1;
-        context->argv = reinterpret_cast<const char* const*>(kContext + 0x100);
-        context->envc = 1;
-        context->envv = reinterpret_cast<const char* const*>(kContext + 0x110);
-        context->cwd = reinterpret_cast<const char*>(kContext + 0x140);
-        *reinterpret_cast<QC::u64*>(contextPage + 0x100) = kContext + 0x120;
-        *reinterpret_cast<QC::u64*>(contextPage + 0x110) = kContext + 0x130;
-        QC::String::memcpy(contextPage + 0x120, "cap-smoke", sizeof("cap-smoke"));
-        QC::String::memcpy(contextPage + 0x130, "MODE=test", sizeof("MODE=test"));
-        QC::String::memcpy(contextPage + 0x140, "/", sizeof("/"));
         auto* stack = phys_to_virt<QC::u8>(pages[2]);
         *reinterpret_cast<QC::u64*>(stack + (kStackTop - kStack) - 8) = kTrampoline;
 

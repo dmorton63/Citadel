@@ -191,6 +191,14 @@ and standard-stream fields are 64-bit handles. This type does not imply that
 these pointers or handles are currently populated by a launcher; process
 creation and app launch remain unimplemented.
 
+`QK::App::buildContextPage` builds a bounded, single-page context from trusted
+kernel-owned arguments, environment strings, and working directory. It emits
+user-addressed, null-terminated pointer arrays and zero handles; it neither
+maps the page nor grants capabilities. The caller supplies an aligned user
+address and a separate writable 4 KiB buffer, and must keep inputs stable and
+disjoint from that buffer. Oversized or invalid input leaves the buffer
+unchanged. This initial one-page implementation is not an ABI size limit.
+
 ## 6. System Call Surface (Kernel ABI)
 
 Apps should call stdlib APIs first. Syscalls are for runtime and advanced native apps.
