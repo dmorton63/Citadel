@@ -9,6 +9,8 @@
 
 #include "QCSha256.h"
 #include "QCLogger.h"
+#include "QKAppABI.h"
+#include "QKAppImage.h"
 #include "QKCapImage.h"
 #include "QKMemPMM.h"
 #include "QKMemTranslator.h"
@@ -285,6 +287,91 @@ int main(int argc, char** argv)
     assert(QK::Cap::mapImage(package.data(), package.size(), 0x00007FFFFFFFF000ull,
                              frames, 3, image) == QC::Status::InvalidParam);
     assert(pmm.freePages() == baseline);
+
+    const char* args[] = {"test-app"};
+    const char* environment[] = {"MODE=test"};
+    const QK::App::ContextInput input{1, args, 1, environment, "/"};
+    const QK::App::ImageLayout layout{kBias, 0x406000, 0x408000, 0x408ff0, 0x405000};
+    QK::App::PreparedImage prepared;
+    assert(QK::App::prepareImage(package.data(), package.size(), layout, input,
+                                 frames, 3, prepared) == QC::Status::Success);
+    assert(prepared.addressSpace() != 0 && prepared.entry() == kBias + 0x1003);
+    assert(prepared.imageFrameCount() == 3 && prepared.context() == layout.context);
+    assert(prepared.initialStack() == layout.stackTop - sizeof(QC::u64));
+    assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.context) ==
+           (PageFlags::Present | PageFlags::User | PageFlags::NoExecute));
+    assert(vmm.getFlagsInAddressSpace(prepared.addressSpace(), layout.stackPage) == dataFlags);
+    assert(!vmm.isMappedInAddressSpace(prepared.addressSpace(), layout.returnAddress));
+    QK::App::AppContext appContext{};
+    assert(vmm.copyFromUser(prepared.addressSpace(), &appContext, layout.context, sizeof(appContext)) ==
+           QC::Status::Success);
+    assert(appContext.argc == 1 && appContext.envc == 1);
+    QC::VirtAddr argumentAddress = 0;
+    assert(vmm.copyFromUser(prepared.addressSpace(), &argumentAddress,
+                            reinterpret_cast<QC::VirtAddr>(appContext.argv), sizeof(argumentAddress)) ==
+           QC::Status::Success);
+    char argument[sizeof("test-app")]{};
+    assert(vmm.copyFromUser(prepared.addressSpace(), argument, argumentAddress, sizeof(argument)) ==
+           QC::Status::Success);
+    assert(std::strcmp(argument, args[0]) == 0);
+    QC::VirtAddr returnAddress = 0;
+    assert(vmm.copyFromUser(prepared.addressSpace(), &returnAddress, prepared.initialStack(),
+                            sizeof(returnAddress)) == QC::Status::Success);
+    assert(returnAddress == layout.returnAddress);
+    assert(QK::App::prepareImage(package.data(), package.size(), layout, input,
+                                 frames, 3, prepared) == QC::Status::Busy);
+    assert(QK::App::releaseImage(prepared) == QC::Status::Success);
+    assert(prepared.addressSpace() == 0 && prepared.context() == 0 && prepared.initialStack() == 0);
+    for (const ImageFrame& frame : frames)
+        assert(frame.physical == 0);
+    assert(pmm.freePages() == baseline);
+    assert(QK::App::releaseImage(prepared) == QC::Status::InvalidParam);
+
+    auto invalidLayout = layout;
+    invalidLayout.context = kBias + 0x1000;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::Busy);
+    invalidLayout = layout;
+    invalidLayout.stackPage = layout.context;
+    invalidLayout.stackTop = layout.context + PAGE_SIZE - 16;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::Busy);
+    invalidLayout = layout;
+    invalidLayout.stackTop = layout.stackPage + 128;
+    assert(QK::App::prepareImage(package.data(), package.size(), invalidLayout, input,
+                                 frames, 3, prepared) == QC::Status::InvalidParam);
+    const QK::App::ContextInput invalidInput{1, nullptr, 0, nullptr, "/"};
+    assert(QK::App::prepareImage(package.data(), package.size(), layout, invalidInput,
+                                 frames, 3, prepared) == QC::Status::InvalidParam);
+    assert(prepared.addressSpace() == 0 && prepared.context() == 0 && prepared.initialStack() == 0);
+    assert(pmm.freePages() == baseline);
+
+    const QK::App::ImageLayout sparseLayout{kBias, 0x800000, 0x40000000, 0x40000ff0, 0x405000};
+    for (QC::usize available = 0; available < 12; ++available)
+    {
+        std::vector<QC::PhysAddr> held;
+        while (pmm.freePages() > available)
+            held.push_back(pmm.allocatePage());
+        assert(QK::App::prepareImage(package.data(), package.size(), sparseLayout, input,
+                                     frames, 3, prepared) == QC::Status::OutOfMemory);
+        assert(prepared.addressSpace() == 0 && pmm.freePages() == available);
+        for (QC::PhysAddr page : held)
+            pmm.freePage(page);
+        assert(pmm.freePages() == baseline);
+    }
+    {
+        std::vector<QC::PhysAddr> held;
+        while (pmm.freePages() > 12)
+            held.push_back(pmm.allocatePage());
+        assert(QK::App::prepareImage(package.data(), package.size(), sparseLayout, input,
+                                     frames, 3, prepared) == QC::Status::Success);
+        assert(pmm.freePages() == 0);
+        assert(QK::App::releaseImage(prepared) == QC::Status::Success);
+        assert(pmm.freePages() == 12);
+        for (QC::PhysAddr page : held)
+            pmm.freePage(page);
+        assert(pmm.freePages() == baseline);
+    }
 
     for (QC::usize available = 1; available <= 6; ++available)
     {

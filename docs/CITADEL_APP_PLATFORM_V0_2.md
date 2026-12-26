@@ -146,6 +146,17 @@ subset can validate but will not map. NX must be enabled before activation.
 Mapping does not parse the manifest, authorize capabilities, apply relocations,
 resolve dependencies, build an app context, or make the image ready to execute.
 
+`QK::App::prepareImage` combines that mapper with the context and stack page
+builders in a caller-owned staging object. It maps the context read-only and
+non-executable, and the stack writable and non-executable. On failure it
+releases the staged image and its frames; if cleanup fails, the object retains
+ownership for a retry. The caller must keep image-frame storage valid and
+unmodified and release the image only after its address space is inactive on
+every CPU. This stage does not map an exit trampoline, perform relocations or
+authorization, schedule a process, or make arbitrary packages safe to launch.
+Before entry, the caller must provide an executable mapping at the chosen
+return address.
+
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address
 space, makes two test-only `int 0x80` calls to the existing stub dispatcher,

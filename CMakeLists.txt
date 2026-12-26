@@ -220,6 +220,8 @@ add_test(NAME vmm COMMAND test_vmm)
 
 add_executable(test_cap_image
     tools/tests/test_cap_image.cpp
+    QKernel/Src/QKAppContext.cpp
+    QKernel/Src/QKAppImage.cpp
     QKernel/Src/QKCapImage.cpp
     QKernel/Src/QKCapLoader.cpp
     QKMemory/Src/QKMemPMM.cpp
