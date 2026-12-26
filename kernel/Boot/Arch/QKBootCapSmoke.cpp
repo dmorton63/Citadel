@@ -3,6 +3,7 @@
 #include "QArchIDT.h"
 #include "QKAppABI.h"
 #include "QKAppImage.h"
+#include "QKAppProcess.h"
 #include "QCLogger.h"
 #include "QCString.h"
 #include "QKInterrupts.h"
@@ -188,25 +189,33 @@ bool QKBootRunCapSmoke()
     const QC::PhysAddr original = vmm.currentAddressSpace();
     const QC::usize packageSize = reinterpret_cast<QC::VirtAddr>(QKCapSmokePackageEnd) -
                                   reinterpret_cast<QC::VirtAddr>(QKCapSmokePackage);
-    QK::Cap::ImageFrame frames[8]{};
     QC::PhysAddr trampolineFrame = 0;
-    QK::App::PreparedImage image;
+    QK::App::ProcessImage<8> process;
     const char* argv[] = {"cap-smoke"};
     const char* envv[] = {"MODE=test"};
     const QK::App::ContextInput input{1, argv, 1, envv, "/"};
     const QK::App::ImageLayout layout{kBias, kContext, kStack, kStackTop, kTrampoline};
     const QC::Status status =
-        QK::App::prepareImage(QKCapSmokePackage, packageSize, layout, input, frames, 8, image);
+        process.prepare(QKCapSmokePackage, packageSize, layout, input);
     if (status != QC::Status::Success)
     {
         QC_LOG_ERROR("CapSmoke", "Could not map diagnostic package, status=%d",
                      static_cast<int>(status));
-        if (image.addressSpace() && QK::App::releaseImage(image) != QC::Status::Success)
+        if (process.state() == QK::App::ProcessImageState::CleanupRequired &&
+            process.release() != QC::Status::Success)
         {
             QC_LOG_FATAL("CapSmoke", "Could not clean up incomplete diagnostic image");
             stop();
         }
         return false;
+    }
+
+    const auto& image = process.image();
+    if (process.beginExecution() != QC::Status::Success ||
+        process.release() != QC::Status::Busy)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not protect the active diagnostic image");
+        stop();
     }
 
     const auto codeFlags = PageFlags::Present | PageFlags::User;
@@ -226,6 +235,11 @@ bool QKBootRunCapSmoke()
     }
     if (ok && vmm.switchAddressSpace(image.addressSpace()) == QC::Status::Success)
     {
+        if (process.release() != QC::Status::Busy)
+        {
+            QC_LOG_FATAL("CapSmoke", "Active address space was not protected");
+            stop();
+        }
         const auto* code = reinterpret_cast<const volatile QC::u8*>(kCode);
         const auto* data = reinterpret_cast<const volatile QC::u8*>(kData);
         ok = bytesMatch(code, kExpectedCode, sizeof(kExpectedCode)) &&
@@ -246,7 +260,8 @@ bool QKBootRunCapSmoke()
     if (ok)
         ok = runEntry(image, trampolineFrame);
 
-    if (QK::App::releaseImage(image) != QC::Status::Success)
+    if (process.finishExecution() != QC::Status::Success ||
+        process.release() != QC::Status::Success)
     {
         QC_LOG_FATAL("CapSmoke", "Could not clean up diagnostic image");
         stop();

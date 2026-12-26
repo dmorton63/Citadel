@@ -6,11 +6,18 @@
 #include <fstream>
 #include <iostream>
 #include <vector>
+#if defined(__unix__)
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "QCSha256.h"
 #include "QCLogger.h"
 #include "QKAppABI.h"
 #include "QKAppImage.h"
+#include "QKAppProcess.h"
 #include "QKCapImage.h"
 #include "QKMemPMM.h"
 #include "QKMemTranslator.h"
@@ -374,6 +381,56 @@ int main(int argc, char** argv)
         assert(frame.physical == 0);
     assert(pmm.freePages() == baseline);
     assert(QK::App::releaseImage(prepared) == QC::Status::InvalidParam);
+
+    QK::App::ProcessImage<3> process;
+    using ProcessState = QK::App::ProcessImageState;
+    assert(process.state() == ProcessState::Empty);
+    assert(process.beginExecution() == QC::Status::InvalidParam);
+    assert(process.finishExecution() == QC::Status::InvalidParam);
+    assert(process.release() == QC::Status::InvalidParam);
+    assert(process.prepare(nullptr, 0, layout, input) == QC::Status::InvalidParam);
+    assert(process.state() == ProcessState::Empty && pmm.freePages() == baseline);
+    assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Success);
+    assert(process.state() == ProcessState::Prepared && process.image().imageFrameCount() == 3);
+    assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Busy);
+    assert(process.beginExecution() == QC::Status::Success);
+    const QC::usize activeFreePages = pmm.freePages();
+    assert(process.beginExecution() == QC::Status::InvalidParam);
+    assert(process.release() == QC::Status::Busy);
+    assert(process.state() == ProcessState::Active && pmm.freePages() == activeFreePages);
+    QK::App::AppContext activeContext{};
+    assert(vmm.copyFromUser(process.image().addressSpace(), &activeContext, layout.context,
+                            sizeof(activeContext)) == QC::Status::Success);
+    assert(activeContext.argc == 1);
+    assert(process.finishExecution() == QC::Status::Success);
+    assert(process.finishExecution() == QC::Status::InvalidParam);
+    assert(process.beginExecution() == QC::Status::InvalidParam);
+    assert(process.release() == QC::Status::Success);
+    assert(process.state() == ProcessState::Empty && pmm.freePages() == baseline);
+    assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Success);
+    assert(process.release() == QC::Status::Success && pmm.freePages() == baseline);
+    QK::App::ProcessImage<2> tooSmall;
+    assert(tooSmall.prepare(package.data(), package.size(), layout, input) == QC::Status::OutOfMemory);
+    assert(tooSmall.state() == ProcessState::Empty && pmm.freePages() == baseline);
+#if defined(__unix__)
+    const pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0)
+    {
+        const rlimit noCore{0, 0};
+        if (setrlimit(RLIMIT_CORE, &noCore) != 0)
+            _exit(2);
+        {
+            QK::App::ProcessImage<3> abandoned;
+            if (abandoned.prepare(package.data(), package.size(), layout, input) != QC::Status::Success)
+                _exit(3);
+        }
+        _exit(4);
+    }
+    int childStatus = 0;
+    assert(waitpid(child, &childStatus, 0) == child);
+    assert(WIFSIGNALED(childStatus) && WTERMSIG(childStatus) == SIGILL);
+#endif
 
     struct RuntimeHeader
     {

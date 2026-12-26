@@ -170,15 +170,24 @@ The address space must be inactive on every CPU, and mappings and the saved
 stack word must remain stable through transfer. The check does not verify
 complete instructions, enable NX, or establish that a process is safe to launch.
 
+`QK::App::ProcessImage<N>` owns a prepared image and storage for up to `N`
+image-frame records.
+Its serialized lifecycle permits preparation, an active execution interval,
+completion, and explicit release; release is refused during that interval.
+The caller must bracket every activation, ensure the address space is inactive
+on all CPUs before completion and release, and retain the object until release
+succeeds. Destruction with an unreleased image fails closed. These state changes
+do not inspect CPU state, provide synchronization, or implement a scheduler.
+
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address
 space, makes two test-only `int 0x80` calls to the existing stub dispatcher,
 and verifies the user interrupt frame, register restoration, and page cleanup.
-It also maps a packer-generated, relocation-free CAP fixture, checks segment
-permissions and contents, and enters its ELF entry point in Ring 3 with a
-test-only `AppContext` and stack. The fixture checks its arguments, stack
-alignment, and data, returns a status through a test-only trampoline, and
-rejects an invalid context. The diagnostic also exercises user-memory copies
+It also stages a packer-generated, relocation-free CAP fixture in a process
+image, checks segment permissions and contents, and enters its ELF entry point
+in Ring 3 with a test-only `AppContext` and stack. The fixture checks its
+arguments, stack alignment, and data, returns a status through a test-only
+trampoline, and rejects an invalid context. The diagnostic also exercises user-memory copies
 and verifies cleanup. A test-only page-fault handler checks a Ring 3 write to
 the stack guard, validates the fault frame, and redirects to the diagnostic
 exit trampoline; a subsequent valid entry is tested in the same address space.
