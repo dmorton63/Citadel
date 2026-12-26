@@ -95,6 +95,10 @@ namespace
         const QK::App::ContextInput input{1, argv, 1, envv, "/"};
         if (QK::App::buildContextPage(contextPage, PAGE_SIZE, kContext, input) != QC::Status::Success)
             return false;
+        QC::VirtAddr initialStack = 0;
+        if (QK::App::buildInitialStackPage(phys_to_virt<void>(pages[2]), PAGE_SIZE, kStack,
+                                           kStackTop, kTrampoline, initialStack) != QC::Status::Success)
+            return false;
         QK::App::AppContext copiedContext{};
         const QC::u64 stackMarker = 0x12345678;
         QC::u64 copiedMarker = 0;
@@ -108,8 +112,6 @@ namespace
                 QC::Status::InvalidParam)
             return false;
         auto* context = reinterpret_cast<QK::App::AppContext*>(contextPage);
-        auto* stack = phys_to_virt<QC::u8>(pages[2]);
-        *reinterpret_cast<QC::u64*>(stack + (kStackTop - kStack) - 8) = kTrampoline;
 
         if (!QArch::GDT::instance().setKernelStack(
                 reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
@@ -125,9 +127,9 @@ namespace
         const QC::PhysAddr original = vmm.currentAddressSpace();
         if (vmm.switchAddressSpace(image.addressSpace()) == QC::Status::Success)
         {
-            const QC::i32 result = QKCapSmokeEnter(image.entry(), kStackTop - 8, kContext);
+            const QC::i32 result = QKCapSmokeEnter(image.entry(), initialStack, kContext);
             context->argc = 0;
-            const QC::i32 rejected = QKCapSmokeEnter(image.entry(), kStackTop - 8, kContext);
+            const QC::i32 rejected = QKCapSmokeEnter(image.entry(), initialStack, kContext);
             if (vmm.switchAddressSpace(original) != QC::Status::Success)
             {
                 QC_LOG_FATAL("CapSmoke", "Could not restore kernel address space");

@@ -88,4 +88,62 @@ int main()
     assert(buildContextPage(page, size, base, invalid) == QC::Status::OutOfMemory);
     unchanged();
     assert(storage[0] == 0xa5 && storage[size + 1] == 0xa5);
+
+    constexpr QC::VirtAddr returnAddress = 0x405000;
+    constexpr QC::VirtAddr top = base + size - 16;
+    QC::VirtAddr initialStack = 0;
+    std::memset(storage, 0xa5, sizeof(storage));
+    assert(buildInitialStackPage(page, size, base, top, returnAddress, initialStack) ==
+           QC::Status::Success);
+    assert(initialStack == top - sizeof(QC::u64) && initialStack % 16 == 8);
+    QC::VirtAddr actualReturn = 0;
+    std::memcpy(&actualReturn, page + initialStack - base, sizeof(actualReturn));
+    assert(actualReturn == returnAddress);
+    for (QC::usize i = 0; i < size; ++i)
+    {
+        if (i < initialStack - base || i >= initialStack - base + sizeof(actualReturn))
+            assert(page[i] == 0);
+    }
+    assert(storage[0] == 0xa5 && storage[size + 1] == 0xa5);
+    assert(buildInitialStackPage(page, size, base, base + 144, returnAddress, initialStack) ==
+           QC::Status::Success);
+    assert(initialStack == base + 136);
+    assert(buildInitialStackPage(page, size, base, base + size, returnAddress, initialStack) ==
+           QC::Status::Success);
+    constexpr QC::VirtAddr lastPage = 0x00007FFFFFFFF000ull;
+    constexpr QC::VirtAddr userLimit = 0x0000800000000000ull;
+    assert(buildInitialStackPage(page, size, lastPage, userLimit - 16, returnAddress, initialStack) ==
+           QC::Status::Success);
+    assert(initialStack == userLimit - 24);
+
+    std::memcpy(before, page, size);
+    initialStack = 0x1234;
+    auto stackUnchanged = [&] {
+        unchanged();
+        assert(initialStack == 0x1234);
+    };
+    assert(buildInitialStackPage(nullptr, size, base, top, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size - 1, base, top, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base + 1, top, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, 0, top, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, userLimit, userLimit, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base, base + 128, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base, top + 1, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base, base + size + 16, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, lastPage, userLimit, returnAddress, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base, top, 0, initialStack) ==
+           QC::Status::InvalidParam);
+    assert(buildInitialStackPage(page, size, base, top, userLimit, initialStack) ==
+           QC::Status::InvalidParam);
+    stackUnchanged();
+    assert(storage[0] == 0xa5 && storage[size + 1] == 0xa5);
 }

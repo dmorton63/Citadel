@@ -18,4 +18,11 @@ namespace QK::App
     // On failure the destination is unchanged. No handles are granted.
     QC::Status buildContextPage(void* destination, QC::usize destinationSize, QC::VirtAddr userAddress,
                                 const ContextInput& input);
+
+    // Builds a zeroed 4 KiB stack page and a SysV entry stack pointer. The
+    // return address must later be mapped as executable by the caller.
+    // initialStack must not overlap destination. On failure neither changes.
+    QC::Status buildInitialStackPage(void* destination, QC::usize destinationSize,
+                                     QC::VirtAddr userAddress, QC::VirtAddr stackTop,
+                                     QC::VirtAddr returnAddress, QC::VirtAddr& initialStack);
 }

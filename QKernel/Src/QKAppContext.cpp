@@ -93,4 +93,27 @@ namespace QK::App
         copyString(page, offset, input.cwd);
         return QC::Status::Success;
     }
+
+    QC::Status buildInitialStackPage(void* destination, QC::usize destinationSize,
+                                     QC::VirtAddr userAddress, QC::VirtAddr stackTop,
+                                     QC::VirtAddr returnAddress, QC::VirtAddr& initialStack)
+    {
+        constexpr QC::usize redZoneSize = 128;
+        if (!destination || destinationSize < Memory::PAGE_SIZE ||
+            userAddress < Memory::PAGE_SIZE ||
+            (userAddress & (Memory::PAGE_SIZE - 1)) != 0 ||
+            userAddress > kUserLimit - Memory::PAGE_SIZE ||
+            stackTop < userAddress + redZoneSize + sizeof(QC::u64) ||
+            stackTop > userAddress + Memory::PAGE_SIZE || stackTop >= kUserLimit ||
+            (stackTop & 15) != 0 ||
+            returnAddress < Memory::PAGE_SIZE || returnAddress >= kUserLimit)
+            return QC::Status::InvalidParam;
+
+        auto* page = static_cast<QC::u8*>(destination);
+        const QC::VirtAddr stack = stackTop - sizeof(QC::u64);
+        QC::String::memset(page, 0, Memory::PAGE_SIZE);
+        QC::String::memcpy(page + (stack - userAddress), &returnAddress, sizeof(returnAddress));
+        initialStack = stack;
+        return QC::Status::Success;
+    }
 }

@@ -222,6 +222,12 @@ address and a separate writable 4 KiB buffer, and must keep inputs stable and
 disjoint from that buffer. Oversized or invalid input leaves the buffer
 unchanged. This initial one-page implementation is not an ABI size limit.
 
+`QK::App::buildInitialStackPage` prepares a zeroed stack page with a return
+address and an entry stack pointer aligned for the SysV calling convention,
+including room for the 128-byte red zone. The caller chooses an aligned stack
+top and must map the page writable and non-executable and the return address
+executable. The builder does not map memory or provide an exit trampoline.
+
 ## 6. System Call Surface (Kernel ABI)
 
 Apps should call stdlib APIs first. Syscalls are for runtime and advanced native apps.
