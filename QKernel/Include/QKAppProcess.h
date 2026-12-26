@@ -53,13 +53,14 @@ namespace QK::App
         }
 
         // Call while inactive on every CPU and before activation. Entry, return,
-        // and guard mappings are checked; the caller must enable NX, prevent
-        // untracked activation, and keep the checked mappings and stack stable.
+        // context, stack, and guard mappings are checked; the caller must enable
+        // NX, prevent untracked activation, and keep the mappings and stack stable.
         QC::Status beginExecution()
         {
             if (m_state != ProcessImageState::Prepared)
                 return QC::Status::InvalidParam;
-            if (!hasExecutableEntryAndReturn(m_image) || !hasUnmappedStackGuard(m_image))
+            if (!hasExpectedContextAndStack(m_image) ||
+                !hasUnmappedStackGuard(m_image) || !hasExecutableEntryAndReturn(m_image))
                 return QC::Status::Error;
             m_state = ProcessImageState::Active;
             return QC::Status::Success;

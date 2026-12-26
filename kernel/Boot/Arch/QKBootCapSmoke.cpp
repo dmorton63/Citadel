@@ -235,6 +235,21 @@ bool QKBootRunCapSmoke()
             pmm.freePage(trampolineFrame);
         return false;
     }
+    const QC::PhysAddr contextFrame =
+        vmm.translateInAddressSpace(image.addressSpace(), image.context());
+    const auto contextFlags = PageFlags::Present | PageFlags::User | PageFlags::NoExecute;
+    if (!contextFrame ||
+        vmm.unmapInAddressSpace(image.addressSpace(), image.context()) != QC::Status::Success ||
+        vmm.mapInAddressSpace(image.addressSpace(), image.context(), contextFrame,
+                              contextFlags | PageFlags::Writable) != QC::Status::Success ||
+        process.beginExecution() != QC::Status::Error ||
+        vmm.unmapInAddressSpace(image.addressSpace(), image.context()) != QC::Status::Success ||
+        vmm.mapInAddressSpace(image.addressSpace(), image.context(), contextFrame, contextFlags) !=
+            QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Invalid context mapping was accepted or could not be restored");
+        stop();
+    }
     if (process.beginExecution() != QC::Status::Success ||
         process.release() != QC::Status::Busy)
     {

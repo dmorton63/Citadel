@@ -425,14 +425,26 @@ namespace QK::Memory
         return translateUserPage(pml4, virt, UserAccess::Execute) != 0;
     }
 
+    bool VMM::queryUserPageInAddressSpace(QC::PhysAddr pml4, QC::VirtAddr virt,
+                                          UserPageInfo& info) const
+    {
+        if (!m_initialized || !pml4 || (pml4 & (PAGE_SIZE - 1)) != 0 ||
+            (pml4 & ~kPhysicalAddressMask) != 0 ||
+            virt < PAGE_SIZE || virt >= kUserAddressLimit)
+            return false;
+        return translateUserPage(pml4, virt, UserAccess::Read, &info) != 0;
+    }
+
     QC::PhysAddr VMM::translateUserPage(QC::PhysAddr pml4, QC::VirtAddr address,
-                                       UserAccess access) const
+                                       UserAccess access, UserPageInfo* info) const
     {
         const QC::u64 required = kPresent | kUser | (access == UserAccess::Write ? kWritable : 0);
         const QC::usize indices[] = {
             pml4Index(address), pdptIndex(address), pdIndex(address), ptIndex(address)
         };
         QC::u64* table = phys_to_virt<QC::u64>(pml4);
+        bool writable = true;
+        bool executable = true;
         for (QC::usize level = 0; level < 4; ++level)
         {
             const QC::u64 entry = table[indices[level]];
@@ -443,8 +455,17 @@ namespace QK::Memory
             const QC::PhysAddr physical = entry & kPhysicalAddressMask;
             if (!physical)
                 return 0;
+            if (info)
+            {
+                writable = writable && (entry & kWritable) != 0;
+                executable = executable && (entry & kNoExecute) == 0;
+            }
             if (level == 3)
+            {
+                if (info)
+                    *info = {physical, writable, executable};
                 return physical;
+            }
             table = phys_to_virt<QC::u64>(physical);
         }
         return 0;

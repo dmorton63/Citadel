@@ -175,14 +175,17 @@ image-frame records.
 Its serialized lifecycle permits preparation, an active execution interval,
 completion, and explicit release; release is refused during that interval.
 The transition to active checks the executable entry and return mappings, the
-saved return address, and the unmapped stack guard. A failed check leaves the
-image prepared. The caller must bracket every activation, ensure the address
-space is inactive on all CPUs before completion and release, and retain the
+saved return address, the context and stack frame identities and effective user
+permissions, and the unmapped stack guard. The context must be read-only and
+non-executable; the stack must be writable and non-executable. A failed check
+leaves the image prepared. The caller must bracket every activation, ensure the
+address space is inactive on all CPUs before completion and release, and retain the
 object until release succeeds. The caller must enable NX and keep mappings and
 the saved stack word stable through transfer. Destruction with an unreleased
 image fails closed.
-These checks do not inspect CPU state, provide synchronization, or establish
-that a package is safe to launch; no scheduler is implemented.
+These checks do not validate context contents, inspect CPU state, provide
+synchronization, or establish that a package is safe to launch; no scheduler
+is implemented.
 
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address

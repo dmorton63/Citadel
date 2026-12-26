@@ -33,6 +33,7 @@ namespace QK::App
                                        PreparedImage&);
         friend QC::Status releaseImage(PreparedImage&);
         friend bool hasExecutableEntryAndReturn(const PreparedImage&);
+        friend bool hasExpectedContextAndStack(const PreparedImage&);
 
         Cap::Image m_image;
         QC::PhysAddr m_contextFrame = 0;
@@ -61,6 +62,10 @@ namespace QK::App
     // stack word must remain stable through transfer. This does not verify
     // complete instructions or establish launch safety.
     bool hasExecutableEntryAndReturn(const PreparedImage& image);
+
+    // Checks the owned context and stack frames and their effective user
+    // permissions. Requires inactive, stable page tables and NX enabled.
+    bool hasExpectedContextAndStack(const PreparedImage& image);
 
     // Requires an inactive address space and stable page tables. This is a
     // point-in-time check, not a reservation against future mappings.

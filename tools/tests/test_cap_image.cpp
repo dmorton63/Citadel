@@ -20,6 +20,7 @@
 #include "QKAppProcess.h"
 #include "QKCapImage.h"
 #include "QKMemPMM.h"
+#include "QKMemPaging.h"
 #include "QKMemTranslator.h"
 #include "QKMemVMM.h"
 
@@ -434,6 +435,68 @@ int main(int argc, char** argv)
     assert(process.beginExecution() == QC::Status::Error);
     assert(vmm.copyToUser(process.image().addressSpace(), process.image().initialStack(), &returnAddress,
                           sizeof(returnAddress)) == QC::Status::Success);
+    const QC::PhysAddr contextFrame =
+        vmm.translateInAddressSpace(process.image().addressSpace(), layout.context);
+    const QC::PhysAddr stackFrame =
+        vmm.translateInAddressSpace(process.image().addressSpace(), layout.stackPage);
+    assert(contextFrame != 0 && stackFrame != 0);
+    const PageFlags contextFlags = PageFlags::Present | PageFlags::User | PageFlags::NoExecute;
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.context) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.context, contextFrame,
+                                 contextFlags | PageFlags::Writable) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.context) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.context, contextFrame,
+                                 PageFlags::Present | PageFlags::User) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.context) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.context, contextFrame,
+                                 PageFlags::Present | PageFlags::NoExecute) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.context) == QC::Status::Success);
+    const QC::PhysAddr replacementFrame = pmm.allocatePage();
+    assert(replacementFrame != 0);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.context, replacementFrame,
+                                 contextFlags) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.context) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.context, contextFrame,
+                                 contextFlags) == QC::Status::Success);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.stackPage) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.stackPage, stackFrame,
+                                 contextFlags) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.stackPage) == QC::Status::Success);
+    constexpr QC::PhysAddr unmappedPhysical = 0x8000000000ull;
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.stackPage, unmappedPhysical,
+                                 dataFlags) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.stackPage) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.stackPage, stackFrame,
+                                 PageFlags::Present | PageFlags::User) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.stackPage) == QC::Status::Success);
+    std::memcpy(phys_to_virt<QC::u8>(replacementFrame) +
+                    (process.image().initialStack() - layout.stackPage),
+                &returnAddress, sizeof(returnAddress));
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.stackPage, replacementFrame,
+                                 dataFlags) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.stackPage) == QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.stackPage, stackFrame,
+                                 dataFlags) == QC::Status::Success);
+    pmm.freePage(replacementFrame);
+    constexpr QC::u64 addressMask = 0x000FFFFFFFFFF000ull;
+    QC::u64* stackRoot = phys_to_virt<QC::u64>(process.image().addressSpace());
+    QC::u64* stackPdpt = phys_to_virt<QC::u64>(stackRoot[pml4Index(layout.stackPage)] & addressMask);
+    QC::u64* stackPd = phys_to_virt<QC::u64>(stackPdpt[pdptIndex(layout.stackPage)] & addressMask);
+    QC::u64* stackPt = phys_to_virt<QC::u64>(stackPd[pdIndex(layout.stackPage)] & addressMask);
+    QC::u64& stackLeaf = stackPt[ptIndex(layout.stackPage)];
+    const QC::u64 savedStackLeaf = stackLeaf;
+    stackLeaf &= ~(1ull << 63);
+    assert(process.beginExecution() == QC::Status::Error);
+    stackLeaf = savedStackLeaf;
     assert(process.beginExecution() == QC::Status::Success);
     const QC::usize activeFreePages = pmm.freePages();
     assert(process.beginExecution() == QC::Status::InvalidParam);

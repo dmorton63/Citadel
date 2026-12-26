@@ -107,6 +107,20 @@ namespace QK::App
                vmm.isUserExecutableInAddressSpace(image.addressSpace(), returnAddress);
     }
 
+    bool hasExpectedContextAndStack(const PreparedImage& image)
+    {
+        if (!image.addressSpace() || !image.m_context || !image.m_initialStack ||
+            !image.m_contextFrame || !image.m_stackFrame)
+            return false;
+        auto& vmm = Memory::VMM::instance();
+        Memory::UserPageInfo context{};
+        Memory::UserPageInfo stack{};
+        return vmm.queryUserPageInAddressSpace(image.addressSpace(), image.m_context, context) &&
+               vmm.queryUserPageInAddressSpace(image.addressSpace(), image.m_initialStack, stack) &&
+               context.physical == image.m_contextFrame && !context.writable && !context.executable &&
+               stack.physical == image.m_stackFrame && stack.writable && !stack.executable;
+    }
+
     bool hasUnmappedStackGuard(const PreparedImage& image)
     {
         if (!image.addressSpace() || !image.initialStack())

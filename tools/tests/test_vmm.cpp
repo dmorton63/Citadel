@@ -98,6 +98,16 @@ int main()
            userFrame + 0x123);
     assert(vmm.translateInAddressSpace(secondSpace, userAddress) == 0);
     assert(vmm.getFlagsInAddressSpace(firstSpace, userAddress) == userDataFlags);
+    UserPageInfo userInfo{};
+    assert(vmm.queryUserPageInAddressSpace(firstSpace, userAddress + 0x123, userInfo));
+    assert(userInfo.physical == userFrame && userInfo.writable && !userInfo.executable);
+    UserPageInfo unchanged{0x123000, true, true};
+    assert(!vmm.queryUserPageInAddressSpace(0, userAddress, unchanged));
+    assert(!vmm.queryUserPageInAddressSpace(firstSpace + 1, userAddress, unchanged));
+    assert(!vmm.queryUserPageInAddressSpace(secondSpace, userAddress, unchanged));
+    assert(!vmm.queryUserPageInAddressSpace(firstSpace, 0, unchanged));
+    assert(!vmm.queryUserPageInAddressSpace(firstSpace, 0xFFFF800000000000ull, unchanged));
+    assert(unchanged.physical == 0x123000 && unchanged.writable && unchanged.executable);
 
     const QC::u64 firstPML4Entry = firstRoot[pml4Index(userAddress)];
     assert((firstPML4Entry & 7) == 7);
@@ -131,18 +141,26 @@ int main()
         const QC::u64 saved = *entry;
         *entry = saved & ~1ull;
         assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        assert(!vmm.queryUserPageInAddressSpace(firstSpace, userAddress, unchanged));
         *entry = saved & ~4ull;
         assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        assert(!vmm.queryUserPageInAddressSpace(firstSpace, userAddress, unchanged));
+        *entry = saved & ~0x000FFFFFFFFFF000ull;
+        assert(!vmm.queryUserPageInAddressSpace(firstSpace, userAddress, unchanged));
         *entry = saved & ~2ull;
         assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::Success);
         assert(vmm.copyToUser(firstSpace, userAddress, bytes, 1) == QC::Status::InvalidParam);
+        assert(vmm.queryUserPageInAddressSpace(firstSpace, userAddress, userInfo));
+        assert(userInfo.physical == userFrame && !userInfo.writable && !userInfo.executable);
         *entry = saved;
     }
+    assert(unchanged.physical == 0x123000 && unchanged.writable && unchanged.executable);
     for (QC::usize i = 0; i < 3; ++i)
     {
         const QC::u64 saved = *path[i];
         *path[i] = saved | 0x80;
         assert(vmm.copyFromUser(firstSpace, copied, userAddress, 1) == QC::Status::InvalidParam);
+        assert(!vmm.queryUserPageInAddressSpace(firstSpace, userAddress, userInfo));
         *path[i] = saved;
     }
 
@@ -214,6 +232,8 @@ int main()
     assert(vmm.getFlagsInAddressSpace(firstSpace, 0x500000) == userCodeFlags);
     constexpr QC::VirtAddr codeAddress = 0x500000;
     assert(vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+    assert(vmm.queryUserPageInAddressSpace(firstSpace, codeAddress, userInfo));
+    assert(userInfo.physical == codeFrame && !userInfo.writable && userInfo.executable);
     assert(vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress + PAGE_SIZE - 1));
     assert(!vmm.isUserExecutableInAddressSpace(firstSpace, userAddress));
     assert(!vmm.isUserExecutableInAddressSpace(secondSpace, codeAddress));
@@ -229,6 +249,8 @@ int main()
         const QC::u64 saved = *entry;
         *entry = saved | (1ull << 63);
         assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
+        assert(vmm.queryUserPageInAddressSpace(firstSpace, codeAddress, userInfo));
+        assert(!userInfo.executable);
         *entry = saved & ~4ull;
         assert(!vmm.isUserExecutableInAddressSpace(firstSpace, codeAddress));
         *entry = saved & ~1ull;
