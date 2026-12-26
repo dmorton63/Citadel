@@ -89,13 +89,11 @@ namespace
     }
 
     // The trampoline frame remains caller-owned until the image is destroyed.
-    bool runEntry(const QK::App::PreparedImage& image, QC::PhysAddr& trampolineFrame)
+    bool mapTrampoline(const QK::App::PreparedImage& image, QC::PhysAddr& trampolineFrame)
     {
         using namespace QK::Memory;
         auto& pmm = PMM::instance();
         auto& vmm = VMM::instance();
-        auto& idt = QArch::IDT::instance();
-        auto& interrupts = QK::InterruptManager::instance();
         if (QK::App::hasExecutableEntryAndReturn(image))
         {
             QC_LOG_ERROR("CapSmoke", "Unmapped diagnostic return address was accepted");
@@ -114,6 +112,15 @@ namespace
         if (trampolineSize > PAGE_SIZE)
             return false;
         QC::String::memcpy(phys_to_virt<void>(trampolineFrame), QKCapSmokeTrampoline, trampolineSize);
+        return true;
+    }
+
+    bool runEntry(const QK::App::PreparedImage& image)
+    {
+        using namespace QK::Memory;
+        auto& vmm = VMM::instance();
+        auto& idt = QArch::IDT::instance();
+        auto& interrupts = QK::InterruptManager::instance();
         if (!QK::App::hasExecutableEntryAndReturn(image) || !QK::App::hasUnmappedStackGuard(image))
         {
             QC_LOG_ERROR("CapSmoke", "Diagnostic entry, return address, or stack guard is invalid");
@@ -211,6 +218,23 @@ bool QKBootRunCapSmoke()
     }
 
     const auto& image = process.image();
+    if (process.beginExecution() != QC::Status::Error)
+    {
+        QC_LOG_FATAL("CapSmoke", "Unmapped return address was accepted for execution");
+        stop();
+    }
+    if (!mapTrampoline(image, trampolineFrame))
+    {
+        QC_LOG_ERROR("CapSmoke", "Could not map diagnostic return trampoline");
+        if (process.release() != QC::Status::Success)
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not clean up diagnostic image");
+            stop();
+        }
+        if (trampolineFrame)
+            pmm.freePage(trampolineFrame);
+        return false;
+    }
     if (process.beginExecution() != QC::Status::Success ||
         process.release() != QC::Status::Busy)
     {
@@ -258,7 +282,7 @@ bool QKBootRunCapSmoke()
     }
 
     if (ok)
-        ok = runEntry(image, trampolineFrame);
+        ok = runEntry(image);
 
     if (process.finishExecution() != QC::Status::Success ||
         process.release() != QC::Status::Success)

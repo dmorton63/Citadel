@@ -393,6 +393,47 @@ int main(int argc, char** argv)
     assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Success);
     assert(process.state() == ProcessState::Prepared && process.image().imageFrameCount() == 3);
     assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Busy);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(process.state() == ProcessState::Prepared);
+    const QC::PhysAddr processTrampoline = pmm.allocatePage();
+    assert(processTrampoline != 0);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.returnAddress,
+                                 processTrampoline, PageFlags::Present | PageFlags::User |
+                                                        PageFlags::NoExecute) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), layout.returnAddress) ==
+           QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), layout.returnAddress,
+                                 processTrampoline, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    const QC::VirtAddr processEntryPage = process.image().entry() & ~(PAGE_SIZE - 1);
+    const QC::PhysAddr processEntryFrame =
+        vmm.translateInAddressSpace(process.image().addressSpace(), processEntryPage);
+    assert(processEntryFrame != 0);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), processEntryPage) ==
+           QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), processEntryPage,
+                                 processEntryFrame, PageFlags::Present | PageFlags::User |
+                                                        PageFlags::NoExecute) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), processEntryPage) ==
+           QC::Status::Success);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), processEntryPage,
+                                 processEntryFrame, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    const QC::PhysAddr processGuard = pmm.allocatePage();
+    assert(processGuard != 0);
+    assert(vmm.mapInAddressSpace(process.image().addressSpace(), guardPage, processGuard, dataFlags) ==
+           QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.unmapInAddressSpace(process.image().addressSpace(), guardPage) == QC::Status::Success);
+    pmm.freePage(processGuard);
+    const QC::VirtAddr wrongReturn = process.image().entry();
+    assert(vmm.copyToUser(process.image().addressSpace(), process.image().initialStack(), &wrongReturn,
+                          sizeof(wrongReturn)) == QC::Status::Success);
+    assert(process.beginExecution() == QC::Status::Error);
+    assert(vmm.copyToUser(process.image().addressSpace(), process.image().initialStack(), &returnAddress,
+                          sizeof(returnAddress)) == QC::Status::Success);
     assert(process.beginExecution() == QC::Status::Success);
     const QC::usize activeFreePages = pmm.freePages();
     assert(process.beginExecution() == QC::Status::InvalidParam);
@@ -406,6 +447,7 @@ int main(int argc, char** argv)
     assert(process.finishExecution() == QC::Status::InvalidParam);
     assert(process.beginExecution() == QC::Status::InvalidParam);
     assert(process.release() == QC::Status::Success);
+    pmm.freePage(processTrampoline);
     assert(process.state() == ProcessState::Empty && pmm.freePages() == baseline);
     assert(process.prepare(package.data(), package.size(), layout, input) == QC::Status::Success);
     assert(process.release() == QC::Status::Success && pmm.freePages() == baseline);

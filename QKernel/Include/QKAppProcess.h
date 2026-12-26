@@ -52,12 +52,15 @@ namespace QK::App
             return status;
         }
 
-        // Call before any CPU activates the address space. The caller must
-        // prevent untracked activation and keep mappings stable.
+        // Call while inactive on every CPU and before activation. Entry, return,
+        // and guard mappings are checked; the caller must enable NX, prevent
+        // untracked activation, and keep the checked mappings and stack stable.
         QC::Status beginExecution()
         {
             if (m_state != ProcessImageState::Prepared)
                 return QC::Status::InvalidParam;
+            if (!hasExecutableEntryAndReturn(m_image) || !hasUnmappedStackGuard(m_image))
+                return QC::Status::Error;
             m_state = ProcessImageState::Active;
             return QC::Status::Success;
         }
