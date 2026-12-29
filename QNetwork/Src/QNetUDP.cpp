@@ -321,7 +321,8 @@ namespace QNet
         // Port Manager stage 2 session gate:
         // only accept inbound UDP packets that match a recent outbound flow.
         const QC::u64 nowMs = nextSessionTick();
-        if (!hasRecentSession(source, srcPort, destPort, nowMs))
+        if (!isDhcpReplyDatagram(srcPort, destPort) &&
+            !hasRecentSession(source, srcPort, destPort, nowMs))
             return;
 
         // Extract payload

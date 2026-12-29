@@ -207,6 +207,15 @@ target_include_directories(test_app_net_owner PRIVATE
 )
 add_test(NAME app_net_owner COMMAND test_app_net_owner)
 
+add_executable(test_udp_dhcp_session
+    tools/tests/test_udp_dhcp_session.cpp
+)
+target_include_directories(test_udp_dhcp_session PRIVATE
+    QCCore/Include
+    QNetwork/Include
+)
+add_test(NAME udp_dhcp_session COMMAND test_udp_dhcp_session)
+
 
 add_executable(test_smp_topology
     tools/tests/test_smp_topology.cpp

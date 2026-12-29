@@ -57,6 +57,9 @@ namespace QNet
         IPv4Address m_dnsServer;
         IPv4Address m_serverId;
         QC::u32 m_leaseTimeSec;
+        QC::u32 m_pollCount;
+        QC::u32 m_discoverRetries;
+        QC::u32 m_requestRetries;
 
         QC::Status sendDiscover();
         QC::Status sendRequest();

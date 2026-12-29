@@ -167,6 +167,9 @@ namespace QNet
         m_gateway.value = 0;
         m_dnsServer.value = 0;
         m_serverId.value = 0;
+        m_pollCount = 0;
+        m_discoverRetries = 0;
+        m_requestRetries = 0;
     }
 
     DHCPv4Client::~DHCPv4Client()
@@ -189,6 +192,9 @@ namespace QNet
         m_dnsServer.value = 0;
         m_serverId.value = 0;
         m_leaseTimeSec = 0;
+        m_pollCount = 0;
+        m_discoverRetries = 0;
+        m_requestRetries = 0;
     }
 
     bool DHCPv4Client::macLooksValid() const
@@ -262,6 +268,7 @@ namespace QNet
             return (m_state == State::Bound);
 
         // Drain receive queue; handle at most a few packets per poll.
+        ++m_pollCount;
         for (int i = 0; i < 8; ++i)
         {
             QC::u8 buf[600];
@@ -275,6 +282,22 @@ namespace QNet
             if (handleDhcpPacket(buf, static_cast<QC::usize>(n), outLease))
             {
                 return true;
+            }
+        }
+
+        constexpr QC::u32 kRetryPollInterval = 50;
+        constexpr QC::u32 kMaxRetries = 4;
+        if ((m_pollCount % kRetryPollInterval) == 0)
+        {
+            if (m_state == State::DiscoverSent && m_discoverRetries < kMaxRetries)
+            {
+                ++m_discoverRetries;
+                (void)sendDiscover();
+            }
+            else if (m_state == State::RequestSent && m_requestRetries < kMaxRetries)
+            {
+                ++m_requestRetries;
+                (void)sendRequest();
             }
         }
 
@@ -315,13 +338,14 @@ namespace QNet
 
         // yiaddr is our offered/assigned address. Keep raw bytes as-is.
         IPv4Address yiaddr{};
-        yiaddr.value = bootp->yiaddr;
+        yiaddr.value = ntohl(bootp->yiaddr);
         if (yiaddr.value == 0)
             return false;
 
         if (msgType == DHCPOFFER)
         {
             m_offeredAddr = yiaddr;
+            m_state = State::OfferReceived;
 
             if (m_serverId.value != 0)
             {
@@ -334,6 +358,8 @@ namespace QNet
 
         if (msgType == DHCPACK)
         {
+            m_discoverRetries = 0;
+            m_requestRetries = 0;
             outLease->address = yiaddr;
             if (m_subnetMask.value != 0)
             {

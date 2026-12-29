@@ -18,6 +18,14 @@ namespace QNet
         QC::u16 checksum;
     } __attribute__((packed));
 
+    // DHCP replies use source port 67 and destination port 68. These replies
+    // legitimately arrive from the server IP rather than the broadcast session
+    // address recorded for the outbound DISCOVER.
+    inline bool isDhcpReplyDatagram(QC::u16 sourcePort, QC::u16 destinationPort)
+    {
+        return sourcePort == 67 && destinationPort == 68;
+    }
+
     // UDP binding
     struct UDPBinding
     {
