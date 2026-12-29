@@ -7,6 +7,7 @@ add_library(QKernel STATIC
     Src/QKAppContext.cpp
     Src/QKAppImage.cpp
     Src/QKAppIpc.cpp
+    Src/QKAppNet.cpp
     Src/QKAppProcessManager.cpp
     Src/QKCapLoader.cpp
     Src/QKCapImage.cpp

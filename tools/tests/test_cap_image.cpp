@@ -617,9 +617,11 @@ int main(int argc, char** argv)
     assert(QK::Syscall::dispatch(QK::Syscall::Id::IpcChannelCreate, 0, 0) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotFound));
     assert(QK::Syscall::dispatch(QK::Syscall::Id::NetSocket, 0, 0, 0, 0) ==
-           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
     assert(QK::Syscall::dispatch(QK::Syscall::Id::NetConnect, 0, 0, 0) ==
-           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::NetClose, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
 
 #if defined(__unix__)
     const pid_t child = fork();

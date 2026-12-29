@@ -195,6 +195,7 @@ target_include_directories(test_app_ipc PRIVATE
 )
 add_test(NAME app_ipc COMMAND test_app_ipc)
 
+
 add_executable(test_smp_topology
     tools/tests/test_smp_topology.cpp
     kernel/Boot/Limine/QKBootLimineRequests.cpp
@@ -248,11 +249,13 @@ add_executable(test_cap_image
     QCSerialization/Src/QCJson.cpp
 )
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_QFS_SYSCALLS=1)
+target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_NET_SYSCALLS=1)
 target_include_directories(test_cap_image PRIVATE
     QCCore/Include
     QKernel/Include
     QKMemory/Include
     QCSerialization/Include
+    QNetwork/Include
 )
 add_test(NAME cap_image COMMAND test_cap_image)
 

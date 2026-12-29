@@ -3,6 +3,9 @@
 #include "QKMemVMM.h"
 #include "QKCapLoader.h"
 #include "QKAppIpc.h"
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+#include "QKAppNet.h"
+#endif
 
 namespace QK::App
 {
@@ -128,13 +131,17 @@ namespace QK::App
             const QC::Status status = slot.image.release();
             if (status != QC::Status::Success)
                 return status;
+            const QC::u32 ownerPid = slot.pid;
             slot.used = false;
             slot.pid = 0;
             slot.parentPid = 0;
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
-            (void)IpcManager::instance().closeForOwner(slot.pid);
+            (void)IpcManager::instance().closeForOwner(ownerPid);
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+            (void)NetManager::instance().closeForOwner(ownerPid);
+#endif
             if (m_activePid == pid)
                 m_activePid = 0;
             return QC::Status::Success;
@@ -154,6 +161,7 @@ namespace QK::App
             const QC::Status status = slot.image.release();
             if (status != QC::Status::Success)
                 return status;
+            const QC::u32 ownerPid = slot.pid;
             exitCode = slot.exitCode;
             slot.used = false;
             slot.pid = 0;
@@ -161,7 +169,10 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
-            (void)IpcManager::instance().closeForOwner(slot.pid);
+            (void)IpcManager::instance().closeForOwner(ownerPid);
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+            (void)NetManager::instance().closeForOwner(ownerPid);
+#endif
             if (m_activePid == pid)
                 m_activePid = 0;
             return QC::Status::Success;

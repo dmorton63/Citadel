@@ -217,6 +217,13 @@ Network syscalls are reserved and fail closed. Network operations require
 `net.client` or `net.server` according to the permission matrix; socket handles
 are not yet bridged to user processes.
 
+`QK::App::NetManager` provides a 64-slot process-owned socket table over
+`QNet::Socket`. It supports TCP/UDP socket creation, binding, connecting,
+listening, send/receive, and close/owner cleanup. Raw sockets and accept
+queues remain unsupported. The syscall bridge validates pointer lengths and
+currently reports transport operations as `NotImplemented` until direct
+process-owned stack calls are enabled.
+
 IPC channels are kernel-owned bounded byte queues. `IpcChannelCreate` creates
 receive/transmit handles for an active process, `IpcSend` copies a bounded
 buffer into the queue, and `IpcRecv` copies queued bytes back to user memory.

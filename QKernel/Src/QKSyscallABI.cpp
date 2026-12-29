@@ -1,6 +1,9 @@
 #include "QKSyscallABI.h"
 #include "QKAppProcessManager.h"
 #include "QKAppIpc.h"
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+#include "QKAppNet.h"
+#endif
 #include "QKCapLoader.h"
 #include "QKMemVMM.h"
 #include "QKTime.h"
@@ -508,51 +511,228 @@ namespace QK::Syscall
         }
             return kErrNotImplemented;
         case Id::NetSocket:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetClient |
                                              Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a3 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::u32 socketType = static_cast<QC::u32>(a1);
+            QNet::SocketType type;
+            if (socketType == 1)
+                type = QNet::SocketType::Stream;
+            else if (socketType == 2)
+                type = QNet::SocketType::Datagram;
+            else
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::u32 pid = App::ProcessManager::instance().currentPid();
+            if (pid == 0)
+                return static_cast<QC::i64>(Error::NotFound);
+            QC::u64 handle = 0;
+            if (App::NetManager::instance().create(pid, type, handle) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::NoMemory);
+            if (Memory::VMM::instance().copyToUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    static_cast<QC::VirtAddr>(a3), &handle,
+                    sizeof(handle)) != QC::Status::Success)
+            {
+                (void)App::NetManager::instance().close(handle);
+                return static_cast<QC::i64>(Error::InvalidArg);
+            }
+            return 0;
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetConnect:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetClient))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a0 == 0 || a1 == 0 || a2 != 6)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QNet::SocketAddress address{};
+            if (Memory::VMM::instance().copyFromUser(
+                    Memory::VMM::instance().currentAddressSpace(), &address.address,
+                    static_cast<QC::VirtAddr>(a1), 4) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u16 port = 0;
+            if (Memory::VMM::instance().copyFromUser(
+                    Memory::VMM::instance().currentAddressSpace(), &port,
+                    static_cast<QC::VirtAddr>(a1 + 4), 2) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            address.port = port;
+            const QC::Status status =
+                App::NetManager::instance().connect(static_cast<QC::u64>(a0), address);
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetBind:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a0 == 0 || a1 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QNet::SocketAddress address{};
+            if (Memory::VMM::instance().copyFromUser(
+                    Memory::VMM::instance().currentAddressSpace(), &address,
+                    static_cast<QC::VirtAddr>(a1), sizeof(address)) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status status =
+                App::NetManager::instance().bind(static_cast<QC::u64>(a0), address);
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetListen:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a0 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status status =
+                App::NetManager::instance().listen(static_cast<QC::u64>(a0),
+                                                   static_cast<QC::i32>(a1));
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetAccept:
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            (void)a0;
+            (void)a1;
+            (void)a2;
+            return static_cast<QC::i64>(Error::NotImplemented);
         }
         case Id::NetSend:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetClient |
                                              Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a0 == 0 || a1 == 0 || a2 == 0 || a2 > 64 * 1024)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u8 buffer[4096];
+            QC::usize sent = 0;
+            QC::u64 remaining = a2;
+            QC::u64 source = a1;
+            while (remaining != 0)
+            {
+                const QC::u64 chunk = remaining > sizeof(buffer) ? sizeof(buffer) : remaining;
+                if (Memory::VMM::instance().copyFromUser(
+                        Memory::VMM::instance().currentAddressSpace(), buffer,
+                        static_cast<QC::VirtAddr>(source),
+                        static_cast<QC::usize>(chunk)) != QC::Status::Success)
+                    return static_cast<QC::i64>(Error::InvalidArg);
+                QC::usize chunkSent = 0;
+                const QC::Status status = App::NetManager::instance().send(
+                    static_cast<QC::u64>(a0), buffer,
+                    static_cast<QC::usize>(chunk), chunkSent);
+                if (status == QC::Status::NotFound)
+                    return static_cast<QC::i64>(Error::BadHandle);
+                if (status != QC::Status::Success)
+                    return status == QC::Status::Busy
+                               ? static_cast<QC::i64>(Error::WouldBlock)
+                               : static_cast<QC::i64>(Error::Unknown);
+                sent += chunkSent;
+                if (chunkSent != chunk)
+                    break;
+                source += chunk;
+                remaining -= chunk;
+            }
+            if (a4 != 0)
+            {
+                const QC::u64 outWritten = sent;
+                if (Memory::VMM::instance().copyToUser(
+                        Memory::VMM::instance().currentAddressSpace(),
+                        static_cast<QC::VirtAddr>(a4), &outWritten,
+                        sizeof(outWritten)) != QC::Status::Success)
+                    return static_cast<QC::i64>(Error::InvalidArg);
+            }
+            return static_cast<QC::i64>(sent);
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetRecv:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
         {
             if (!permissionForCurrentProcess(Cap::PermissionNetClient |
                                              Cap::PermissionNetServer))
                 return static_cast<QC::i64>(Error::CapabilityDenied);
-            return kErrNotImplemented;
+            if (a0 == 0 || a1 == 0 || a2 == 0 || a2 > 64 * 1024)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u8 buffer[4096];
+            QC::usize received = 0;
+            const QC::u64 cap = a2 > sizeof(buffer) ? sizeof(buffer) : a2;
+            const QC::Status status = App::NetManager::instance().recv(
+                static_cast<QC::u64>(a0), buffer,
+                static_cast<QC::usize>(cap), received);
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::Busy)
+                return static_cast<QC::i64>(Error::WouldBlock);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            if (Memory::VMM::instance().copyToUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    static_cast<QC::VirtAddr>(a1), buffer,
+                    received) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            if (a4 != 0)
+            {
+                const QC::u64 outRead = received;
+                if (Memory::VMM::instance().copyToUser(
+                        Memory::VMM::instance().currentAddressSpace(),
+                        static_cast<QC::VirtAddr>(a4), &outRead,
+                        sizeof(outRead)) != QC::Status::Success)
+                    return static_cast<QC::i64>(Error::InvalidArg);
+            }
+            return static_cast<QC::i64>(received);
         }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::NetClose:
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetClient |
+                                             Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            if (a0 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status status =
+                App::NetManager::instance().close(static_cast<QC::u64>(a0));
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
+        }
+#else
+            return kErrNotImplemented;
+#endif
         case Id::UiWindowCreate:
         case Id::UiWindowDestroy:
         case Id::UiWindowShow:
