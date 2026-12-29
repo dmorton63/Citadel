@@ -67,6 +67,20 @@ namespace QK::Syscall
             QK::Time::sleep(durationMs);
             return 0;
         }
+        case Id::TimeMonotonicNs:
+        {
+            if (!QK::Time::available())
+                return static_cast<QC::i64>(Error::NotImplemented);
+            const QC::u64 ms = QK::Time::milliseconds();
+            if (ms > (~static_cast<QC::u64>(0) / 1000000ULL))
+                return static_cast<QC::i64>(Error::Unknown);
+            return static_cast<QC::i64>(ms * 1000000ULL);
+        }
+        case Id::TimeRealtimeNs:
+            return static_cast<QC::i64>(Error::NotImplemented);
+        case Id::TimeTimerCreate:
+        case Id::TimeTimerWait:
+            return static_cast<QC::i64>(Error::NotImplemented);
         case Id::ProcessExit:
         case Id::ProcessSpawn:
         case Id::ThreadSelf:
@@ -86,10 +100,6 @@ namespace QK::Syscall
         case Id::FileList:
         case Id::FileRemove:
         case Id::FileRename:
-        case Id::TimeMonotonicNs:
-        case Id::TimeRealtimeNs:
-        case Id::TimeTimerCreate:
-        case Id::TimeTimerWait:
         case Id::IpcChannelCreate:
         case Id::IpcSend:
         case Id::IpcRecv:

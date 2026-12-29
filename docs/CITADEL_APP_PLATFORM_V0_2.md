@@ -195,6 +195,12 @@ and remains unavailable before that provider is installed. `Process.Exit` and
 `Process.Spawn` remain `NotImplemented` until user-addressed exit/trampoline
 and task/address-space integration exist.
 
+The Time syscall family is partially implemented. `Time.MonotonicNs` uses the
+kernel monotonic millisecond provider and converts to nanoseconds. It returns
+`Unknown` on overflow and `NotImplemented` before a provider is installed.
+`Time.RealtimeNs` has no provider and remains `NotImplemented`.
+`Time.TimerCreate` and `Time.TimerWait` are reserved and not implemented.
+
 `QK::App::ProcessManager` provides a 32-slot kernel-owned process table. It
 can stage an image, activate it through the readiness gate, terminate the
 address-space session, and reap the owned image. It allocates stable,

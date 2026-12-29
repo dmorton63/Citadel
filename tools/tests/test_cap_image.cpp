@@ -573,6 +573,18 @@ int main(int argc, char** argv)
     assert(g_testSleepMs == 1 && g_testNowMs == 1);
     assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessSleep, 0) ==
            0);
+    g_testNowMs = 7;
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeMonotonicNs) == 7000000);
+    g_testNowMs = ~QC::u64{0} / 1000000ULL + 1;
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeMonotonicNs) ==
+           static_cast<QC::i64>(QK::Syscall::Error::Unknown));
+    g_testNowMs = 0;
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeRealtimeNs) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeTimerCreate) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeTimerWait) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
 
 #if defined(__unix__)
     const pid_t child = fork();
