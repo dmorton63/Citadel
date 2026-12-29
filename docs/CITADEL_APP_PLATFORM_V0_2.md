@@ -213,6 +213,10 @@ dispatch. Window creation, destruction, show/title operations, event polling,
 and graphics surface operations remain `NotImplemented` until kernel window
 and graphics object handles are bridged to application processes.
 
+Network and IPC syscalls are reserved and fail closed. Network operations
+require `net.client` or `net.server` according to the permission matrix;
+socket/channel object handles are not yet bridged to user processes.
+
 `QC::JFunc::Runtime` provides host/runtime adapters for `core.fs.exists`,
 `core.fs.readText`, `core.fs.writeText`, and `core.time.monotonicNs`. It converts
 negative platform codes into typed adapter errors while preserving the raw code.

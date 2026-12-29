@@ -69,4 +69,9 @@ namespace QC::JFunc::Sys
 
     QC::i64 netClose(Handle socket);
 
+    // IPC
+    QC::i64 ipcChannelCreate(Handle* outChannel);
+    QC::i64 ipcSend(Handle channel, const void* buffer, QC::u64 len);
+    QC::i64 ipcRecv(Handle channel, void* buffer, QC::u64 cap, QC::u64* outRead);
+
 } // namespace QC::JFunc::Sys

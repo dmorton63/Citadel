@@ -425,13 +425,52 @@ namespace QK::Syscall
         case Id::IpcChannelCreate:
         case Id::IpcSend:
         case Id::IpcRecv:
+            return kErrNotImplemented;
         case Id::NetSocket:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetClient |
+                                             Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetConnect:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetClient))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetBind:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetListen:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetAccept:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetSend:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetClient |
+                                             Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetRecv:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionNetClient |
+                                             Cap::PermissionNetServer))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::NetClose:
         case Id::UiWindowCreate:
         case Id::UiWindowDestroy:

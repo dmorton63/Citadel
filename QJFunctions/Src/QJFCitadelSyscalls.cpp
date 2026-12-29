@@ -38,6 +38,10 @@ namespace QC::JFunc::Sys
         constexpr QC::u16 kNetRecv = 0x0707;
         constexpr QC::u16 kNetClose = 0x0708;
 
+        constexpr QC::u16 kIpcChannelCreate = 0x0601;
+        constexpr QC::u16 kIpcSend = 0x0602;
+        constexpr QC::u16 kIpcRecv = 0x0603;
+
         SyscallInvoker g_invoker = nullptr;
     } // namespace
 
@@ -226,6 +230,25 @@ namespace QC::JFunc::Sys
     QC::i64 netClose(Handle socket)
     {
         return call(kNetClose, socket);
+    }
+
+    QC::i64 ipcChannelCreate(Handle* outChannel)
+    {
+        return call(kIpcChannelCreate, reinterpret_cast<QC::u64>(outChannel));
+    }
+
+    QC::i64 ipcSend(Handle channel, const void* buffer, QC::u64 len)
+    {
+        return call(kIpcSend, channel, reinterpret_cast<QC::u64>(buffer), len);
+    }
+
+    QC::i64 ipcRecv(Handle channel, void* buffer, QC::u64 cap, QC::u64* outRead)
+    {
+        return call(kIpcRecv,
+                    channel,
+                    reinterpret_cast<QC::u64>(buffer),
+                    cap,
+                    reinterpret_cast<QC::u64>(outRead));
     }
 
 } // namespace QC::JFunc::Sys
