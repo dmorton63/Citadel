@@ -1,4 +1,7 @@
 #include "QKSyscallABI.h"
+#include "QKAppProcessManager.h"
+#include "QKMemVMM.h"
+#include "QKTime.h"
 
 namespace QK::Syscall
 {
@@ -26,10 +29,46 @@ namespace QK::Syscall
         switch (sysId)
         {
         case Id::ProcessSelf:
+        {
+            const QC::u32 pid = QK::App::ProcessManager::instance().currentPid();
+            return pid != 0 ? static_cast<QC::i64>(pid)
+                            : static_cast<QC::i64>(Error::NotFound);
+        }
+        case Id::ProcessWait:
+        {
+            const QC::u32 pid = static_cast<QC::u32>(a0);
+            if (pid == 0 || a2 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QK::App::ProcessSlotView slot{};
+            if (!QK::App::ProcessManager::instance().copySlot(pid, slot))
+                return static_cast<QC::i64>(Error::NotFound);
+            if (slot.state != QK::App::ProcessSlotState::Exited)
+                return static_cast<QC::i64>(Error::WouldBlock);
+            QC::i32 exitCode = 0;
+            const QC::Status copyStatus = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a2), &slot.exitCode, sizeof(slot.exitCode));
+            if (copyStatus != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status status =
+                QK::App::ProcessManager::instance().reap(pid, exitCode);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
+        }
+        case Id::ProcessSleep:
+        {
+            if (!QK::Time::available())
+                return static_cast<QC::i64>(Error::NotImplemented);
+            const QC::u64 durationNs = a0;
+            QC::u64 durationMs = durationNs / 1000000ULL;
+            if (durationNs != 0 && durationMs == 0)
+                durationMs = 1;
+            QK::Time::sleep(durationMs);
+            return 0;
+        }
         case Id::ProcessExit:
         case Id::ProcessSpawn:
-        case Id::ProcessWait:
-        case Id::ProcessSleep:
         case Id::ThreadSelf:
         case Id::ThreadCreate:
         case Id::ThreadJoin:

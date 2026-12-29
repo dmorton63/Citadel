@@ -36,6 +36,8 @@ namespace QK::App
         QC::Status cancel(QC::u32 pid);
         QC::Status terminate(QC::u32 pid, QC::i32 exitCode);
         QC::Status reap(QC::u32 pid, QC::i32& exitCode);
+        QC::u32 currentPid() const;
+        bool findByAddressSpace(QC::PhysAddr addressSpace, QC::u32& pid) const;
         bool copySlot(QC::u32 pid, ProcessSlotView& out) const;
         QC::usize copySlots(ProcessSlotView* out, QC::usize capacity) const;
 

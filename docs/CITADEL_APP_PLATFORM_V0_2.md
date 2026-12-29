@@ -187,6 +187,14 @@ These checks do not validate context contents, inspect CPU state, provide
 synchronization, or establish that a package is safe to launch; no scheduler
 is implemented.
 
+The process syscall surface is intentionally partial. `Process.Self` reports
+the process owning the active address space. `Process.Wait` reports only
+already-exited processes and otherwise returns `WouldBlock`; it does not wait
+by polling or implement a queue. `Process.Sleep` uses the kernel time provider
+and remains unavailable before that provider is installed. `Process.Exit` and
+`Process.Spawn` remain `NotImplemented` until user-addressed exit/trampoline
+and task/address-space integration exist.
+
 `QK::App::ProcessManager` provides a 32-slot kernel-owned process table. It
 can stage an image, activate it through the readiness gate, terminate the
 address-space session, and reap the owned image. It allocates stable,
@@ -208,8 +216,9 @@ exit trampoline; a subsequent valid entry is tested in the same address space.
 It runs only on the BSP before AP startup with interrupts disabled and is
 removed afterward; it is not general user-fault handling. Each diagnostic runs
 twice and the test gates are removed afterward. This is not a process launcher,
-general fault handling, or a production syscall entry point;
-`Process.Self` still returns NotImplemented.
+general fault handling, or a production process syscall entry point. The
+Ring 3 probe verifies `Process.Self` returns `NotFound` when no process owns
+the active address space.
 The BSP seals the shared IDT after the diagnostics and before AP startup;
 subsequent descriptor updates through the IDT API are rejected. The opt-in
 test checks that both diagnostic gates are absent and sealed updates fail.

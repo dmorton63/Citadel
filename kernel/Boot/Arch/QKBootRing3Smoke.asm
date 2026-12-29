@@ -68,7 +68,7 @@ QKRing3SmokeCode:
     mov eax, 0x101
     int 0x80
 QKRing3SmokeAfterFirst:
-    cmp rax, -2
+    cmp rax, -6
     jne smoke_probe_fail
     cmp rbx, 0x1234
     jne smoke_probe_fail

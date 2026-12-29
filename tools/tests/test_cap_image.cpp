@@ -20,6 +20,8 @@
 #include "QKAppProcess.h"
 #include "QKAppProcessManager.h"
 #include "QKCapImage.h"
+#include "QKSyscallABI.h"
+#include "QKTime.h"
 #include "QKMemPMM.h"
 #include "QKMemPaging.h"
 #include "QKMemTranslator.h"
@@ -39,6 +41,10 @@ namespace
     constexpr QC::usize kHeader3 = kHeader2 + 56;
     constexpr QC::VirtAddr kBias = 0x400000;
     alignas(4096) QC::u8 g_memory[kPhysicalPages * 4096] = {};
+    QC::u64 g_testNowMs = 0;
+    QC::u64 g_testSleepMs = 0;
+    QC::u64 testNowMs() { return g_testNowMs; }
+    void testSleepMs(QC::u64 ms) { g_testSleepMs = ms; g_testNowMs += ms; }
 
     void write(QC::u8* dest, QC::u64 value, QC::usize size)
     {
@@ -553,6 +559,20 @@ int main(int argc, char** argv)
     assert(cancelPid != 0 && cancelPid != pid);
     assert(processManager.cancel(cancelPid) == QC::Status::Success);
     assert(processManager.cancel(cancelPid) == QC::Status::NotFound);
+
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessExit, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessSpawn, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessWait, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::InvalidArg));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessSleep, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    QK::Time::setProvider(testNowMs, testSleepMs);
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessSleep, 1500000) == 0);
+    assert(g_testSleepMs == 1 && g_testNowMs == 1);
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessSleep, 0) ==
+           0);
 
 #if defined(__unix__)
     const pid_t child = fork();

@@ -1,5 +1,6 @@
 #include "QKAppProcessManager.h"
 #include "QCString.h"
+#include "QKMemVMM.h"
 
 namespace QK::App
 {
@@ -148,6 +149,30 @@ namespace QK::App
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
+    }
+
+    QC::u32 ProcessManager::currentPid() const
+    {
+        QC::u32 pid = 0;
+        const QC::PhysAddr addressSpace = Memory::VMM::instance().currentAddressSpace();
+        return findByAddressSpace(addressSpace, pid) ? pid : 0;
+    }
+
+    bool ProcessManager::findByAddressSpace(QC::PhysAddr addressSpace, QC::u32& pid) const
+    {
+        if (!addressSpace)
+            return false;
+        for (QC::u32 i = 0; i < kMaxProcesses; ++i)
+        {
+            const Slot& slot = m_slots[i];
+            if (slot.used &&
+                slot.image.image().addressSpace() == addressSpace)
+            {
+                pid = slot.pid;
+                return true;
+            }
+        }
+        return false;
     }
 
     bool ProcessManager::copySlot(QC::u32 pid, ProcessSlotView& out) const

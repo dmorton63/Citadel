@@ -223,6 +223,8 @@ add_executable(test_cap_image
     QKernel/Src/QKAppContext.cpp
     QKernel/Src/QKAppImage.cpp
     QKernel/Src/QKAppProcessManager.cpp
+    QKernel/Src/QKSyscallABI.cpp
+    QKernel/Src/QKTime.cpp
     QKernel/Src/QKAppProcessManager.cpp
     QKernel/Src/QKCapImage.cpp
     QKernel/Src/QKCapLoader.cpp
