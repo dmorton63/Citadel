@@ -240,3 +240,14 @@ target_include_directories(test_cap_image PRIVATE
     QKMemory/Include
 )
 add_test(NAME cap_image COMMAND test_cap_image)
+
+add_executable(test_runtime_adapters
+    tools/tests/test_runtime_adapters.cpp
+    QJFunctions/Src/QJFCitadelSyscalls.cpp
+    QJFunctions/Src/QJFRuntimeAdapters.cpp
+)
+target_include_directories(test_runtime_adapters PRIVATE
+    QCCore/Include
+    QJFunctions/Include
+)
+add_test(NAME runtime_adapters COMMAND test_runtime_adapters)

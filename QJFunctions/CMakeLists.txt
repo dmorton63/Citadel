@@ -4,6 +4,7 @@ add_library(QJFunctions STATIC
     Src/QJFExecutor.cpp
     Src/QJFJitAllocator.cpp
     Src/QJFCitadelSyscalls.cpp
+    Src/QJFRuntimeAdapters.cpp
 )
 
 target_include_directories(QJFunctions PUBLIC Include)

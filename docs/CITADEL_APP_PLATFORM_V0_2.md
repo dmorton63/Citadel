@@ -208,6 +208,12 @@ results are copied back to user memory only after VMM permission checks.
 `File.Rename` remains `NotImplemented` because VFS rename is not implemented;
 `File.List` is reserved until its request/output ABI is exercised end-to-end.
 
+`QC::JFunc::Runtime` provides host/runtime adapters for `core.fs.exists`,
+`core.fs.readText`, `core.fs.writeText`, and `core.time.monotonicNs`. It converts
+negative platform codes into typed adapter errors while preserving the raw code.
+The adapter intentionally has no fallback behavior for `-2` or missing mounts;
+callers receive `NotImplemented`, `PlatformError`, or `InvalidArgument`.
+
 `QK::App::ProcessManager` provides a 32-slot kernel-owned process table. It
 can stage an image, activate it through the readiness gate, terminate the
 address-space session, and reap the owned image. It allocates stable,
