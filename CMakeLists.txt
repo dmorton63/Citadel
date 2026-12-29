@@ -225,7 +225,6 @@ add_executable(test_cap_image
     QKernel/Src/QKAppProcessManager.cpp
     QKernel/Src/QKSyscallABI.cpp
     QKernel/Src/QKTime.cpp
-    QKernel/Src/QKAppProcessManager.cpp
     QKernel/Src/QKCapImage.cpp
     QKernel/Src/QKCapLoader.cpp
     QKMemory/Src/QKMemPMM.cpp
@@ -234,6 +233,7 @@ add_executable(test_cap_image
     QCCore/Src/QCSha256.cpp
     QCCore/Src/QCString.cpp
 )
+target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_QFS_SYSCALLS=1)
 target_include_directories(test_cap_image PRIVATE
     QCCore/Include
     QKernel/Include

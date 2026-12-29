@@ -201,6 +201,13 @@ kernel monotonic millisecond provider and converts to nanoseconds. It returns
 `Time.RealtimeNs` has no provider and remains `NotImplemented`.
 `Time.TimerCreate` and `Time.TimerWait` are reserved and not implemented.
 
+The filesystem syscall family is implemented for open, close, read, write,
+seek, stat, and remove operations. It uses bounded 256-byte kernel path copies,
+64 kernel-owned file/handle slots, and bounded 64 KiB I/O buffers. Read/write
+results are copied back to user memory only after VMM permission checks.
+`File.Rename` remains `NotImplemented` because VFS rename is not implemented;
+`File.List` is reserved until its request/output ABI is exercised end-to-end.
+
 `QK::App::ProcessManager` provides a 32-slot kernel-owned process table. It
 can stage an image, activate it through the readiness gate, terminate the
 address-space session, and reap the owned image. It allocates stable,

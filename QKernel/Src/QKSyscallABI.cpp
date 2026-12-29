@@ -2,6 +2,11 @@
 #include "QKAppProcessManager.h"
 #include "QKMemVMM.h"
 #include "QKTime.h"
+#ifndef CITADEL_TEST_NO_QFS_SYSCALLS
+#include "QFSDirectory.h"
+#include "QFSFile.h"
+#include "QFSVFS.h"
+#endif
 
 namespace QK::Syscall
 {
@@ -9,6 +14,68 @@ namespace QK::Syscall
     namespace
     {
         constexpr QC::i64 kErrNotImplemented = static_cast<QC::i64>(Error::NotImplemented);
+
+#ifndef CITADEL_TEST_NO_QFS_SYSCALLS
+        struct HandleSlot
+        {
+            bool used = false;
+            bool directory = false;
+            QFS::File* file = nullptr;
+            QFS::Directory* dir = nullptr;
+        };
+
+        HandleSlot g_handles[64]{};
+
+        bool copyUserPath(QC::u64 address, char* out, QC::usize capacity)
+        {
+            if (!address || !out || capacity == 0)
+                return false;
+            if (Memory::VMM::instance().copyFromUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    out, static_cast<QC::VirtAddr>(address), capacity) != QC::Status::Success)
+                return false;
+            for (QC::usize i = 0; i < capacity; ++i)
+            {
+                if (out[i] == '\0')
+                    return i != 0;
+            }
+            return false;
+        }
+
+        QC::u64 allocateHandle(QFS::File* file)
+        {
+            for (QC::usize i = 0; i < 64; ++i)
+            {
+                if (!g_handles[i].used)
+                {
+                    g_handles[i] = {true, false, file, nullptr};
+                    return i + 1;
+                }
+            }
+            return 0;
+        }
+
+        QC::u64 allocateDirHandle(QFS::Directory* dir)
+        {
+            for (QC::usize i = 0; i < 64; ++i)
+            {
+                if (!g_handles[i].used)
+                {
+                    g_handles[i] = {true, true, nullptr, dir};
+                    return i + 1;
+                }
+            }
+            return 0;
+        }
+
+        HandleSlot* findHandle(QC::u64 handle)
+        {
+            if (handle == 0 || handle > 64)
+                return nullptr;
+            HandleSlot& slot = g_handles[handle - 1];
+            return slot.used ? &slot : nullptr;
+        }
+#endif
     }
 
     QC::i64 dispatch(QC::u16 sysId,
@@ -81,6 +148,219 @@ namespace QK::Syscall
         case Id::TimeTimerCreate:
         case Id::TimeTimerWait:
             return static_cast<QC::i64>(Error::NotImplemented);
+#ifndef CITADEL_TEST_NO_QFS_SYSCALLS
+        case Id::FileOpen:
+        {
+            char path[256]{};
+            auto* outHandle = reinterpret_cast<QC::u64*>(a3);
+            if (!copyUserPath(a0, path, sizeof(path)) || !a3)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::u32 flags = static_cast<QC::u32>(a1);
+            QFS::OpenMode mode = QFS::OpenMode::Read;
+            if ((flags & 0x0002) != 0)
+                mode = mode | QFS::OpenMode::Write;
+            if ((flags & 0x0004) != 0)
+                mode = mode | QFS::OpenMode::Create;
+            if ((flags & 0x0008) != 0)
+                mode = mode | QFS::OpenMode::Truncate;
+            if ((flags & 0x0010) != 0)
+                mode = mode | QFS::OpenMode::Append;
+            QFS::File* file = QFS::VFS::instance().open(path, mode);
+            if (!file)
+                return static_cast<QC::i64>(Error::NotFound);
+            const QC::u64 handle = allocateHandle(file);
+            if (!handle)
+            {
+                (void)QFS::VFS::instance().close(file);
+                return static_cast<QC::i64>(Error::NoMemory);
+            }
+            const QC::Status st = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a3), &handle, sizeof(handle));
+            if (st != QC::Status::Success)
+            {
+                HandleSlot* slot = findHandle(handle);
+                if (slot)
+                {
+                    (void)QFS::VFS::instance().close(slot->file);
+                    slot->used = false;
+                }
+                return static_cast<QC::i64>(Error::InvalidArg);
+            }
+            return 0;
+        }
+        case Id::FileClose:
+        {
+            HandleSlot* slot = findHandle(a0);
+            if (!slot)
+                return static_cast<QC::i64>(Error::BadHandle);
+            QC::Status st = QC::Status::Success;
+            if (slot->directory)
+                st = QFS::VFS::instance().closeDir(slot->dir);
+            else
+                st = QFS::VFS::instance().close(slot->file);
+            slot->used = false;
+            return st == QC::Status::Success ? 0
+                                             : static_cast<QC::i64>(Error::Unknown);
+        }
+        case Id::FileRead:
+        {
+            HandleSlot* slot = findHandle(a0);
+            if (!slot || slot->directory)
+                return static_cast<QC::i64>(Error::BadHandle);
+            const QC::usize len = static_cast<QC::usize>(a2);
+            if (len == 0 || len > 64 * 1024 || a1 == 0 || a3 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u8 buffer[4096];
+            QC::usize copied = 0;
+            while (copied < len)
+            {
+                const QC::usize chunk = len - copied > sizeof(buffer) ? sizeof(buffer) : len - copied;
+                const QC::isize n = slot->file->read(buffer, chunk);
+                if (n < 0)
+                    return static_cast<QC::i64>(Error::Io);
+                if (n == 0)
+                    break;
+                if (Memory::VMM::instance().copyToUser(
+                        Memory::VMM::instance().currentAddressSpace(),
+                        static_cast<QC::VirtAddr>(a1 + copied), buffer,
+                        static_cast<QC::usize>(n)) != QC::Status::Success)
+                    return static_cast<QC::i64>(Error::InvalidArg);
+                copied += static_cast<QC::usize>(n);
+                if (static_cast<QC::usize>(n) < chunk)
+                    break;
+            }
+            const QC::u64 outCount = copied;
+            const QC::Status st = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a3), &outCount, sizeof(outCount));
+            return st == QC::Status::Success ? 0
+                                             : static_cast<QC::i64>(Error::InvalidArg);
+        }
+        case Id::FileWrite:
+        {
+            HandleSlot* slot = findHandle(a0);
+            if (!slot || slot->directory)
+                return static_cast<QC::i64>(Error::BadHandle);
+            const QC::usize len = static_cast<QC::usize>(a2);
+            if (len == 0 || len > 64 * 1024 || a1 == 0 || a3 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u8 buffer[4096];
+            QC::usize copied = 0;
+            while (copied < len)
+            {
+                const QC::usize chunk = len - copied > sizeof(buffer) ? sizeof(buffer) : len - copied;
+                if (Memory::VMM::instance().copyFromUser(
+                        Memory::VMM::instance().currentAddressSpace(), buffer,
+                        static_cast<QC::VirtAddr>(a1 + copied), chunk) != QC::Status::Success)
+                    return static_cast<QC::i64>(Error::InvalidArg);
+                const QC::isize n = slot->file->write(buffer, chunk);
+                if (n < 0)
+                    return static_cast<QC::i64>(Error::Io);
+                copied += static_cast<QC::usize>(n);
+                if (static_cast<QC::usize>(n) < chunk)
+                    break;
+            }
+            const QC::u64 outCount = copied;
+            const QC::Status st = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a3), &outCount, sizeof(outCount));
+            return st == QC::Status::Success ? 0
+                                             : static_cast<QC::i64>(Error::InvalidArg);
+        }
+        case Id::FileSeek:
+        {
+            HandleSlot* slot = findHandle(a0);
+            if (!slot || slot->directory)
+                return static_cast<QC::i64>(Error::BadHandle);
+            const QC::u32 whence = static_cast<QC::u32>(a2);
+            QFS::SeekOrigin origin;
+            if (whence == 0)
+                origin = QFS::SeekOrigin::Begin;
+            else if (whence == 1)
+                origin = QFS::SeekOrigin::Current;
+            else if (whence == 2)
+                origin = QFS::SeekOrigin::End;
+            else
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::i64 position = slot->file->seek(static_cast<QC::i64>(a1), origin);
+            if (position < 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::u64 outPosition = static_cast<QC::u64>(position);
+            if (!a3)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status st = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a3), &outPosition, sizeof(outPosition));
+            return st == QC::Status::Success ? 0
+                                             : static_cast<QC::i64>(Error::InvalidArg);
+        }
+        case Id::FileStat:
+        {
+            char path[256]{};
+            if (!copyUserPath(a0, path, sizeof(path)) || a1 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QFS::FileInfo info{};
+            const QC::Status st = QFS::VFS::instance().stat(path, &info);
+            if (st == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::NotFound);
+            if (st != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            FileStat out{};
+            out.size = info.size;
+            out.mtimeNs = info.modifiedTime;
+            out.mode = info.permissions;
+            out.type = static_cast<QC::u32>(info.type);
+            const QC::Status copySt = Memory::VMM::instance().copyToUser(
+                Memory::VMM::instance().currentAddressSpace(),
+                static_cast<QC::VirtAddr>(a1), &out, sizeof(out));
+            return copySt == QC::Status::Success ? 0
+                                                 : static_cast<QC::i64>(Error::InvalidArg);
+        }
+        case Id::FileRemove:
+        {
+            char path[256]{};
+            if (!copyUserPath(a0, path, sizeof(path)))
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::Status st = QFS::VFS::instance().remove(path);
+            if (st == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::NotFound);
+            if (st != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return 0;
+        }
+        case Id::FileRename:
+            return static_cast<QC::i64>(Error::NotImplemented);
+        case Id::FileList:
+        {
+            char path[256]{};
+            if (!copyUserPath(a0, path, sizeof(path)))
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QFS::Directory* dir = QFS::VFS::instance().openDir(path);
+            if (!dir)
+                return static_cast<QC::i64>(Error::NotFound);
+            const QC::u64 handle = allocateDirHandle(dir);
+            if (!handle)
+            {
+                (void)QFS::VFS::instance().closeDir(dir);
+                return static_cast<QC::i64>(Error::NoMemory);
+            }
+            (void)QFS::VFS::instance().closeDir(dir);
+            g_handles[handle - 1].used = false;
+            return static_cast<QC::i64>(Error::NotImplemented);
+        }
+#else
+        case Id::FileOpen:
+        case Id::FileClose:
+        case Id::FileRead:
+        case Id::FileWrite:
+        case Id::FileSeek:
+        case Id::FileStat:
+        case Id::FileList:
+        case Id::FileRemove:
+        case Id::FileRename:
+            return static_cast<QC::i64>(Error::NotImplemented);
+#endif
         case Id::ProcessExit:
         case Id::ProcessSpawn:
         case Id::ThreadSelf:
@@ -91,15 +371,6 @@ namespace QK::Syscall
         case Id::MemoryUnmap:
         case Id::MemoryProtect:
         case Id::MemoryMapShared:
-        case Id::FileOpen:
-        case Id::FileClose:
-        case Id::FileRead:
-        case Id::FileWrite:
-        case Id::FileSeek:
-        case Id::FileStat:
-        case Id::FileList:
-        case Id::FileRemove:
-        case Id::FileRename:
         case Id::IpcChannelCreate:
         case Id::IpcSend:
         case Id::IpcRecv:

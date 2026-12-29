@@ -585,6 +585,24 @@ int main(int argc, char** argv)
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
     assert(QK::Syscall::dispatch(QK::Syscall::Id::TimeTimerWait) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileStat, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileOpen, 0, 0, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileClose, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileRead, 0, 0, 1, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileWrite, 0, 0, 1, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileSeek, 0, 0, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileRemove, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileRename, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::FileList, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
 
 #if defined(__unix__)
     const pid_t child = fork();
