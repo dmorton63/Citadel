@@ -418,7 +418,13 @@ namespace
         for (;;)
         {
             if (RunOneSmpWorkItem(*slot))
+            {
+                // Relinquish this CPU after every item so other AP workers and
+                // scheduler tasks get a chance to consume or observe the shared
+                // queue instead of letting one fast AP drain it continuously.
+                taskManager.yield(cpuIndex);
                 continue;
+            }
 
             const QC::u64 flags = LockSmpWorkQueue();
             const bool block = g_SmpWorkQueueCount == 0;
