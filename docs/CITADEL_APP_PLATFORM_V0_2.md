@@ -208,6 +208,11 @@ results are copied back to user memory only after VMM permission checks.
 `File.Rename` remains `NotImplemented` because VFS rename is not implemented;
 `File.List` is reserved until its request/output ABI is exercised end-to-end.
 
+The UI and graphics syscall families now perform capability checks before
+dispatch. Window creation, destruction, show/title operations, event polling,
+and graphics surface operations remain `NotImplemented` until kernel window
+and graphics object handles are bridged to application processes.
+
 `QC::JFunc::Runtime` provides host/runtime adapters for `core.fs.exists`,
 `core.fs.readText`, `core.fs.writeText`, and `core.time.monotonicNs`. It converts
 negative platform codes into typed adapter errors while preserving the raw code.
@@ -443,7 +448,7 @@ Suggested CLI shape:
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.
 5. Manifest permission checks (loader tokens and protected fs/process syscall checks implemented; signature trust remains pending).
-6. UI family bring-up for windowed applications.
+6. UI family bring-up for windowed applications (capability-gated syscall scaffold implemented; object bridge pending).
 7. Network and IPC families.
 
 ## 14. Open Questions

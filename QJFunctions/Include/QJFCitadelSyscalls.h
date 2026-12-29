@@ -50,8 +50,16 @@ namespace QC::JFunc::Sys
 
     // UI
     QC::i64 uiWindowCreate(const void* createReq, Handle* outWindow);
+    QC::i64 uiWindowDestroy(Handle window);
     QC::i64 uiWindowShow(Handle window, QC::u32 show);
     QC::i64 uiEventPoll(Handle window, void* outEvent, QC::u64 timeoutNs);
+    QC::i64 uiWindowSetTitle(Handle window, const char* title);
+
+    // Graphics
+    QC::i64 gfxSurfaceCreate(const void* createReq, Handle* outSurface);
+    QC::i64 gfxSurfacePresent(Handle surface);
+    QC::i64 gfxUploadBuffer(Handle surface, const void* buffer, QC::u64 len);
+    QC::i64 gfxResize(Handle surface, QC::u32 width, QC::u32 height);
 
     // Net
     QC::i64 netSocket(QC::u32 domain, QC::u32 type, QC::u32 protocol, Handle* outSocket);

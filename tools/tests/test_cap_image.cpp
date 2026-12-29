@@ -604,6 +604,16 @@ int main(int argc, char** argv)
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
     assert(QK::Syscall::dispatch(QK::Syscall::Id::FileList, 0, 0) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::UiWindowCreate, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::UiWindowDestroy, 1) ==
+           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::UiWindowShow, 1, 1) ==
+           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::UiEventPoll, 1, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
+    assert(QK::Syscall::dispatch(QK::Syscall::Id::GfxSurfaceCreate, 0, 0) ==
+           static_cast<QC::i64>(QK::Syscall::Error::CapabilityDenied));
 
 #if defined(__unix__)
     const pid_t child = fork();

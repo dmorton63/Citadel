@@ -77,6 +77,7 @@ namespace QK::Syscall
             return slot.used ? &slot : nullptr;
         }
 
+#endif
         bool permissionForCurrentProcess(QC::u64 required)
         {
             const QC::u32 pid = QK::App::ProcessManager::instance().currentPid();
@@ -87,7 +88,16 @@ namespace QK::Syscall
                 return false;
             return (slot.permissions & required) != 0;
         }
-#endif
+        bool permissionsForCurrentProcess(QC::u64 required)
+        {
+            const QC::u32 pid = QK::App::ProcessManager::instance().currentPid();
+            if (pid == 0)
+                return false;
+            QK::App::ProcessSlotView slot{};
+            if (!QK::App::ProcessManager::instance().copySlot(pid, slot))
+                return false;
+            return (slot.permissions & required) == required;
+        }
     }
 
     QC::i64 dispatch(QC::u16 sysId,
@@ -403,6 +413,7 @@ namespace QK::Syscall
             return static_cast<QC::i64>(Error::NotImplemented);
 #endif
         case Id::ProcessExit:
+            return kErrNotImplemented;
         case Id::ThreadSelf:
         case Id::ThreadCreate:
         case Id::ThreadJoin:
@@ -425,12 +436,23 @@ namespace QK::Syscall
         case Id::UiWindowCreate:
         case Id::UiWindowDestroy:
         case Id::UiWindowShow:
-        case Id::UiEventPoll:
         case Id::UiWindowSetTitle:
         case Id::GfxSurfaceCreate:
         case Id::GfxSurfacePresent:
         case Id::GfxUploadBuffer:
         case Id::GfxResize:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionUiWindow))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
+        case Id::UiEventPoll:
+        {
+            if (!permissionsForCurrentProcess(Cap::PermissionUiWindow |
+                                              Cap::PermissionDeviceInput))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return kErrNotImplemented;
+        }
         case Id::SecCapQuery:
         case Id::SecTokenInfo:
         case Id::SecAttestSelf:

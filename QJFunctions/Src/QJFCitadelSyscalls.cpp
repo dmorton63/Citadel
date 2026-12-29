@@ -22,8 +22,15 @@ namespace QC::JFunc::Sys
         constexpr QC::u16 kTimeRealtimeNs = 0x0502;
 
         constexpr QC::u16 kUiWindowCreate = 0x0801;
+        constexpr QC::u16 kUiWindowDestroy = 0x0802;
         constexpr QC::u16 kUiWindowShow = 0x0803;
         constexpr QC::u16 kUiEventPoll = 0x0804;
+        constexpr QC::u16 kUiWindowSetTitle = 0x0805;
+
+        constexpr QC::u16 kGfxSurfaceCreate = 0x0901;
+        constexpr QC::u16 kGfxSurfacePresent = 0x0902;
+        constexpr QC::u16 kGfxUploadBuffer = 0x0903;
+        constexpr QC::u16 kGfxResize = 0x0904;
 
         constexpr QC::u16 kNetSocket = 0x0701;
         constexpr QC::u16 kNetConnect = 0x0702;
@@ -128,6 +135,11 @@ namespace QC::JFunc::Sys
                     reinterpret_cast<QC::u64>(outWindow));
     }
 
+    QC::i64 uiWindowDestroy(Handle window)
+    {
+        return call(kUiWindowDestroy, window);
+    }
+
     QC::i64 uiWindowShow(Handle window, QC::u32 show)
     {
         return call(kUiWindowShow, window, static_cast<QC::u64>(show));
@@ -139,6 +151,39 @@ namespace QC::JFunc::Sys
                     window,
                     reinterpret_cast<QC::u64>(outEvent),
                     timeoutNs);
+    }
+
+    QC::i64 uiWindowSetTitle(Handle window, const char *title)
+    {
+        return call(kUiWindowSetTitle, window, reinterpret_cast<QC::u64>(title));
+    }
+
+    QC::i64 gfxSurfaceCreate(const void *createReq, Handle *outSurface)
+    {
+        return call(kGfxSurfaceCreate,
+                    reinterpret_cast<QC::u64>(createReq),
+                    reinterpret_cast<QC::u64>(outSurface));
+    }
+
+    QC::i64 gfxSurfacePresent(Handle surface)
+    {
+        return call(kGfxSurfacePresent, surface);
+    }
+
+    QC::i64 gfxUploadBuffer(Handle surface, const void *buffer, QC::u64 len)
+    {
+        return call(kGfxUploadBuffer,
+                    surface,
+                    reinterpret_cast<QC::u64>(buffer),
+                    len);
+    }
+
+    QC::i64 gfxResize(Handle surface, QC::u32 width, QC::u32 height)
+    {
+        return call(kGfxResize,
+                    surface,
+                    static_cast<QC::u64>(width),
+                    static_cast<QC::u64>(height));
     }
 
     QC::i64 netSocket(QC::u32 domain, QC::u32 type, QC::u32 protocol, Handle *outSocket)

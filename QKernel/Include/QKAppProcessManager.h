@@ -63,5 +63,6 @@ namespace QK::App
 
         Slot m_slots[kMaxProcesses];
         QC::u32 m_nextPid = 1;
+        QC::u32 m_activePid = 0;
     };
 }

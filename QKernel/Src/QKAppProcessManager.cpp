@@ -86,6 +86,7 @@ namespace QK::App
             if (status == QC::Status::Success)
             {
                 slot.state = ProcessSlotState::Running;
+                m_activePid = pid;
                 return QC::Status::Success;
             }
             return status;
@@ -107,6 +108,8 @@ namespace QK::App
                 return status;
             slot.exitCode = exitCode;
             slot.state = ProcessSlotState::Exited;
+            if (m_activePid == pid)
+                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -130,6 +133,8 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
+            if (m_activePid == pid)
+                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -154,6 +159,8 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
+            if (m_activePid == pid)
+                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -161,9 +168,12 @@ namespace QK::App
 
     QC::u32 ProcessManager::currentPid() const
     {
-        QC::u32 pid = 0;
-        const QC::PhysAddr addressSpace = Memory::VMM::instance().currentAddressSpace();
-        return findByAddressSpace(addressSpace, pid) ? pid : 0;
+        for (QC::u32 i = 0; i < kMaxProcesses; ++i)
+        {
+            if (m_slots[i].used && m_slots[i].pid == m_activePid)
+                return m_activePid;
+        }
+        return 0;
     }
 
     bool ProcessManager::findByAddressSpace(QC::PhysAddr addressSpace, QC::u32& pid) const
