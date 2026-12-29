@@ -19,7 +19,9 @@ namespace QK::App
         {
             if (m_slots[i].used)
             {
+#ifndef CITADEL_TEST_NO_QNET
                 delete m_slots[i].socket;
+#endif
                 m_slots[i] = SocketSlot{};
             }
         }
@@ -35,6 +37,16 @@ namespace QK::App
             SocketSlot& slot = m_slots[i];
             if (slot.used)
                 continue;
+#ifdef CITADEL_TEST_NO_QNET
+            slot.used = true;
+            slot.handle = m_nextHandle++;
+            if (m_nextHandle == 0)
+                m_nextHandle = 1;
+            slot.ownerPid = ownerPid;
+            slot.type = type;
+            handle = slot.handle;
+            return QC::Status::Success;
+#else
             if (m_nextHandle == 0)
                 m_nextHandle = 1;
             QNet::Socket* socket = new QNet::Socket(type);
@@ -45,21 +57,27 @@ namespace QK::App
             if (m_nextHandle == 0)
                 m_nextHandle = 1;
             slot.ownerPid = ownerPid;
+            slot.type = type;
             slot.socket = socket;
             handle = slot.handle;
             return QC::Status::Success;
+#endif
         }
         return QC::Status::OutOfMemory;
     }
 
-    QC::Status NetManager::close(QC::u64 handle)
+    QC::Status NetManager::close(QC::u32 ownerPid, QC::u64 handle)
     {
         for (QC::usize i = 0; i < kMaxSockets; ++i)
         {
             SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.handle != handle)
                 continue;
+            if (slot.ownerPid != ownerPid)
+                return QC::Status::InvalidParam;
+#ifndef CITADEL_TEST_NO_QNET
             delete slot.socket;
+#endif
             slot = SocketSlot{};
             return QC::Status::Success;
         }
@@ -74,47 +92,73 @@ namespace QK::App
             SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.ownerPid != ownerPid)
                 continue;
+#ifndef CITADEL_TEST_NO_QNET
             delete slot.socket;
+#endif
             slot = SocketSlot{};
             ++closed;
         }
         return closed != 0 ? QC::Status::Success : QC::Status::NotFound;
     }
 
-    QC::Status NetManager::bind(QC::u64 handle, const QNet::SocketAddress& address)
+    QC::Status NetManager::bind(QC::u32 ownerPid, QC::u64 handle, const QNet::SocketAddress& address)
     {
         for (QC::usize i = 0; i < kMaxSockets; ++i)
         {
             SocketSlot& slot = m_slots[i];
             if (slot.used && slot.handle == handle)
+            {
+                if (slot.ownerPid != ownerPid)
+                    return QC::Status::InvalidParam;
+#ifdef CITADEL_TEST_NO_QNET
+                return QC::Status::Success;
+#else
                 return slot.socket->bind(address);
+#endif
+            }
         }
         return QC::Status::NotFound;
     }
 
-    QC::Status NetManager::connect(QC::u64 handle, const QNet::SocketAddress& address)
+    QC::Status NetManager::connect(QC::u32 ownerPid, QC::u64 handle, const QNet::SocketAddress& address)
     {
         for (QC::usize i = 0; i < kMaxSockets; ++i)
         {
             SocketSlot& slot = m_slots[i];
             if (slot.used && slot.handle == handle)
+            {
+                if (slot.ownerPid != ownerPid)
+                    return QC::Status::InvalidParam;
+#ifdef CITADEL_TEST_NO_QNET
+                return QC::Status::Success;
+#else
                 return slot.socket->connect(address);
+#endif
+            }
         }
         return QC::Status::NotFound;
     }
 
-    QC::Status NetManager::listen(QC::u64 handle, QC::i32 backlog)
+    QC::Status NetManager::listen(QC::u32 ownerPid, QC::u64 handle, QC::i32 backlog)
     {
         for (QC::usize i = 0; i < kMaxSockets; ++i)
         {
             SocketSlot& slot = m_slots[i];
             if (slot.used && slot.handle == handle)
+            {
+                if (slot.ownerPid != ownerPid)
+                    return QC::Status::InvalidParam;
+#ifdef CITADEL_TEST_NO_QNET
+                return QC::Status::Success;
+#else
                 return slot.socket->listen(backlog);
+#endif
+            }
         }
         return QC::Status::NotFound;
     }
 
-    QC::Status NetManager::send(QC::u64 handle, const void* bytes, QC::usize length,
+    QC::Status NetManager::send(QC::u32 ownerPid, QC::u64 handle, const void* bytes, QC::usize length,
                                 QC::usize& sent)
     {
         sent = 0;
@@ -125,16 +169,23 @@ namespace QK::App
             SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.handle != handle)
                 continue;
+            if (slot.ownerPid != ownerPid)
+                return QC::Status::InvalidParam;
+#ifdef CITADEL_TEST_NO_QNET
+            sent = length;
+            return QC::Status::Success;
+#else
             const QC::isize count = slot.socket->send(bytes, length);
             if (count < 0)
                 return QC::Status::Error;
             sent = static_cast<QC::usize>(count);
             return QC::Status::Success;
+#endif
         }
         return QC::Status::NotFound;
     }
 
-    QC::Status NetManager::recv(QC::u64 handle, void* bytes, QC::usize length,
+    QC::Status NetManager::recv(QC::u32 ownerPid, QC::u64 handle, void* bytes, QC::usize length,
                                 QC::usize& received)
     {
         received = 0;
@@ -145,11 +196,18 @@ namespace QK::App
             SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.handle != handle)
                 continue;
+            if (slot.ownerPid != ownerPid)
+                return QC::Status::InvalidParam;
+#ifdef CITADEL_TEST_NO_QNET
+            received = 0;
+            return QC::Status::Success;
+#else
             const QC::isize count = slot.socket->recv(bytes, length);
             if (count < 0)
                 return QC::Status::Busy;
             received = static_cast<QC::usize>(count);
             return QC::Status::Success;
+#endif
         }
         return QC::Status::NotFound;
     }
@@ -161,7 +219,8 @@ namespace QK::App
             const SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.handle != handle)
                 continue;
-            out = {handle, slot.ownerPid, slot.socket->type(), true};
+            out = {handle, slot.ownerPid,
+                   slot.type != QNet::SocketType::Raw ? slot.type : QNet::SocketType::Raw, true};
             return true;
         }
         return false;

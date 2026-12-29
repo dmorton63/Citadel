@@ -217,6 +217,10 @@ Network syscalls are reserved and fail closed. Network operations require
 `net.client` or `net.server` according to the permission matrix; socket handles
 are not yet bridged to user processes.
 
+Process-owned network socket handles are owner-bound: bind, connect, listen,
+send, recv, and close resolve the active PID together with the handle and reject
+cross-process use. Socket cleanup is included in process cancellation and reap.
+
 `QK::App::NetManager` provides a 64-slot process-owned socket table over
 `QNet::Socket`. It supports TCP/UDP socket creation, binding, connecting,
 listening, send/receive, and close/owner cleanup. Raw sockets and accept

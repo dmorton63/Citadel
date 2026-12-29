@@ -537,7 +537,7 @@ namespace QK::Syscall
                     static_cast<QC::VirtAddr>(a3), &handle,
                     sizeof(handle)) != QC::Status::Success)
             {
-                (void)App::NetManager::instance().close(handle);
+                (void)App::NetManager::instance().close(pid, handle);
                 return static_cast<QC::i64>(Error::InvalidArg);
             }
             return 0;
@@ -564,8 +564,12 @@ namespace QK::Syscall
                 return static_cast<QC::i64>(Error::InvalidArg);
             address.port = port;
             const QC::Status status =
-                App::NetManager::instance().connect(static_cast<QC::u64>(a0), address);
+                App::NetManager::instance().connect(
+                    App::ProcessManager::instance().currentPid(),
+                    static_cast<QC::u64>(a0), address);
             if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status != QC::Status::Success)
                 return static_cast<QC::i64>(Error::Unknown);
@@ -587,8 +591,12 @@ namespace QK::Syscall
                     static_cast<QC::VirtAddr>(a1), sizeof(address)) != QC::Status::Success)
                 return static_cast<QC::i64>(Error::InvalidArg);
             const QC::Status status =
-                App::NetManager::instance().bind(static_cast<QC::u64>(a0), address);
+                App::NetManager::instance().bind(
+                    App::ProcessManager::instance().currentPid(),
+                    static_cast<QC::u64>(a0), address);
             if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status != QC::Status::Success)
                 return static_cast<QC::i64>(Error::Unknown);
@@ -605,9 +613,13 @@ namespace QK::Syscall
             if (a0 == 0)
                 return static_cast<QC::i64>(Error::InvalidArg);
             const QC::Status status =
-                App::NetManager::instance().listen(static_cast<QC::u64>(a0),
+                App::NetManager::instance().listen(
+                    App::ProcessManager::instance().currentPid(),
+                    static_cast<QC::u64>(a0),
                                                    static_cast<QC::i32>(a1));
             if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status != QC::Status::Success)
                 return static_cast<QC::i64>(Error::Unknown);
@@ -647,9 +659,12 @@ namespace QK::Syscall
                     return static_cast<QC::i64>(Error::InvalidArg);
                 QC::usize chunkSent = 0;
                 const QC::Status status = App::NetManager::instance().send(
+                    App::ProcessManager::instance().currentPid(),
                     static_cast<QC::u64>(a0), buffer,
                     static_cast<QC::usize>(chunk), chunkSent);
                 if (status == QC::Status::NotFound)
+                    return static_cast<QC::i64>(Error::BadHandle);
+                if (status == QC::Status::InvalidParam)
                     return static_cast<QC::i64>(Error::BadHandle);
                 if (status != QC::Status::Success)
                     return status == QC::Status::Busy
@@ -687,9 +702,12 @@ namespace QK::Syscall
             QC::usize received = 0;
             const QC::u64 cap = a2 > sizeof(buffer) ? sizeof(buffer) : a2;
             const QC::Status status = App::NetManager::instance().recv(
+                App::ProcessManager::instance().currentPid(),
                 static_cast<QC::u64>(a0), buffer,
                 static_cast<QC::usize>(cap), received);
             if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status == QC::Status::Busy)
                 return static_cast<QC::i64>(Error::WouldBlock);
@@ -723,8 +741,12 @@ namespace QK::Syscall
             if (a0 == 0)
                 return static_cast<QC::i64>(Error::InvalidArg);
             const QC::Status status =
-                App::NetManager::instance().close(static_cast<QC::u64>(a0));
+                App::NetManager::instance().close(
+                    App::ProcessManager::instance().currentPid(),
+                    static_cast<QC::u64>(a0));
             if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status != QC::Status::Success)
                 return static_cast<QC::i64>(Error::Unknown);

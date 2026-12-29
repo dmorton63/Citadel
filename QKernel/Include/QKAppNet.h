@@ -19,14 +19,14 @@ namespace QK::App
         static NetManager& instance();
 
         QC::Status create(QC::u32 ownerPid, QNet::SocketType type, QC::u64& handle);
-        QC::Status close(QC::u64 handle);
+        QC::Status close(QC::u32 ownerPid, QC::u64 handle);
         QC::Status closeForOwner(QC::u32 ownerPid);
-        QC::Status bind(QC::u64 handle, const QNet::SocketAddress& address);
-        QC::Status connect(QC::u64 handle, const QNet::SocketAddress& address);
-        QC::Status listen(QC::u64 handle, QC::i32 backlog);
-        QC::Status send(QC::u64 handle, const void* bytes, QC::usize length,
+        QC::Status bind(QC::u32 ownerPid, QC::u64 handle, const QNet::SocketAddress& address);
+        QC::Status connect(QC::u32 ownerPid, QC::u64 handle, const QNet::SocketAddress& address);
+        QC::Status listen(QC::u32 ownerPid, QC::u64 handle, QC::i32 backlog);
+        QC::Status send(QC::u32 ownerPid, QC::u64 handle, const void* bytes, QC::usize length,
                         QC::usize& sent);
-        QC::Status recv(QC::u64 handle, void* bytes, QC::usize length,
+        QC::Status recv(QC::u32 ownerPid, QC::u64 handle, void* bytes, QC::usize length,
                         QC::usize& received);
         bool copyView(QC::u64 handle, NetSocketView& out) const;
 
@@ -38,6 +38,7 @@ namespace QK::App
             bool used = false;
             QC::u64 handle = 0;
             QC::u32 ownerPid = 0;
+            QNet::SocketType type = QNet::SocketType::Raw;
             QNet::Socket* socket = nullptr;
         };
 

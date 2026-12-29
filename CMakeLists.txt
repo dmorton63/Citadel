@@ -195,6 +195,18 @@ target_include_directories(test_app_ipc PRIVATE
 )
 add_test(NAME app_ipc COMMAND test_app_ipc)
 
+add_executable(test_app_net_owner
+    tools/tests/test_app_net_owner.cpp
+    QKernel/Src/QKAppNet.cpp
+)
+target_compile_definitions(test_app_net_owner PRIVATE CITADEL_TEST_NO_QNET=1)
+target_include_directories(test_app_net_owner PRIVATE
+    QCCore/Include
+    QKernel/Include
+    QNetwork/Include
+)
+add_test(NAME app_net_owner COMMAND test_app_net_owner)
+
 
 add_executable(test_smp_topology
     tools/tests/test_smp_topology.cpp
