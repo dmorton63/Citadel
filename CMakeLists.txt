@@ -222,6 +222,8 @@ add_executable(test_cap_image
     tools/tests/test_cap_image.cpp
     QKernel/Src/QKAppContext.cpp
     QKernel/Src/QKAppImage.cpp
+    QKernel/Src/QKAppProcessManager.cpp
+    QKernel/Src/QKAppProcessManager.cpp
     QKernel/Src/QKCapImage.cpp
     QKernel/Src/QKCapLoader.cpp
     QKMemory/Src/QKMemPMM.cpp

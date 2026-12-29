@@ -18,6 +18,7 @@
 #include "QKAppABI.h"
 #include "QKAppImage.h"
 #include "QKAppProcess.h"
+#include "QKAppProcessManager.h"
 #include "QKCapImage.h"
 #include "QKMemPMM.h"
 #include "QKMemPaging.h"
@@ -517,6 +518,42 @@ int main(int argc, char** argv)
     QK::App::ProcessImage<2> tooSmall;
     assert(tooSmall.prepare(package.data(), package.size(), layout, input) == QC::Status::OutOfMemory);
     assert(tooSmall.state() == ProcessState::Empty && pmm.freePages() == baseline);
+
+    auto& processManager = QK::App::ProcessManager::instance();
+    QK::App::ProcessSlotView slotView{};
+    assert(processManager.spawn("invalid", 0, nullptr, 0, layout, input) == 0);
+    assert(processManager.copySlot(1, slotView) == false);
+    const QC::u32 pid = processManager.spawn("test-process", 7, package.data(),
+                                             package.size(), layout, input);
+    assert(pid != 0);
+    assert(processManager.copySlot(pid, slotView));
+    assert(slotView.pid == pid && slotView.parentPid == 7 &&
+           slotView.state == QK::App::ProcessSlotState::Prepared);
+    assert(processManager.activate(pid) == QC::Status::Error);
+    const QC::PhysAddr managerTrampoline = pmm.allocatePage();
+    assert(managerTrampoline != 0);
+    assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
+                                 managerTrampoline, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    assert(processManager.activate(pid) == QC::Status::Success);
+    assert(processManager.copySlot(pid, slotView));
+    assert(slotView.state == QK::App::ProcessSlotState::Running);
+    assert(processManager.activate(pid) == QC::Status::InvalidParam);
+    assert(processManager.terminate(pid, 42) == QC::Status::Success);
+    assert(processManager.terminate(pid, 99) == QC::Status::InvalidParam);
+    QC::i32 managerExitCode = -1;
+    assert(processManager.reap(pid, managerExitCode) == QC::Status::Success);
+    assert(managerExitCode == 42);
+    pmm.freePage(managerTrampoline);
+    assert(processManager.activate(0xFFFFFFFFu) == QC::Status::NotFound);
+    assert(processManager.reap(0xFFFFFFFFu, managerExitCode) == QC::Status::NotFound);
+    const QC::u32 cancelPid = processManager.spawn("cancel-process", pid,
+                                                   package.data(), package.size(),
+                                                   layout, input);
+    assert(cancelPid != 0 && cancelPid != pid);
+    assert(processManager.cancel(cancelPid) == QC::Status::Success);
+    assert(processManager.cancel(cancelPid) == QC::Status::NotFound);
+
 #if defined(__unix__)
     const pid_t child = fork();
     assert(child >= 0);

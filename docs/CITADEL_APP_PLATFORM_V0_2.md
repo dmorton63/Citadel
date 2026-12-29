@@ -187,6 +187,12 @@ These checks do not validate context contents, inspect CPU state, provide
 synchronization, or establish that a package is safe to launch; no scheduler
 is implemented.
 
+`QK::App::ProcessManager` provides a 32-slot kernel-owned process table. It
+can stage an image, activate it through the readiness gate, terminate the
+address-space session, and reap the owned image. It allocates stable,
+monotonic PIDs and refuses invalid lifecycle transitions; it does not switch
+address spaces, enter user mode, schedule threads, or implement wait queues.
+
 A non-production, opt-in Ring 3 diagnostic can be enabled with CMake option
 `CITADEL_RING3_SMOKE=ON`. Before AP startup it enters an isolated user address
 space, makes two test-only `int 0x80` calls to the existing stub dispatcher,
