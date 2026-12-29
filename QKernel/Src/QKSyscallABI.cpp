@@ -1,5 +1,6 @@
 #include "QKSyscallABI.h"
 #include "QKAppProcessManager.h"
+#include "QKAppIpc.h"
 #include "QKCapLoader.h"
 #include "QKMemVMM.h"
 #include "QKTime.h"
@@ -423,8 +424,88 @@ namespace QK::Syscall
         case Id::MemoryProtect:
         case Id::MemoryMapShared:
         case Id::IpcChannelCreate:
+        {
+            const QC::u32 pid = App::ProcessManager::instance().currentPid();
+            if (pid == 0)
+                return static_cast<QC::i64>(Error::NotFound);
+            if (a1 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u64 rx = 0;
+            QC::u64 tx = 0;
+            const QC::Status status = App::IpcManager::instance().create(
+                pid, static_cast<QC::u32>(a0), rx, tx);
+            if (status == QC::Status::OutOfMemory)
+                return static_cast<QC::i64>(Error::NoMemory);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            QC::u64 handles[2] = {rx, tx};
+            if (Memory::VMM::instance().copyToUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    static_cast<QC::VirtAddr>(a1), handles,
+                    sizeof(handles)) != QC::Status::Success)
+            {
+                (void)App::IpcManager::instance().close(rx);
+                (void)App::IpcManager::instance().close(tx);
+                return static_cast<QC::i64>(Error::InvalidArg);
+            }
+            return 0;
+        }
         case Id::IpcSend:
+        {
+            QC::u8 buffer[4096];
+            const QC::u64 len = a2;
+            if (len == 0 || len > sizeof(buffer) || a1 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            if (Memory::VMM::instance().copyFromUser(
+                    Memory::VMM::instance().currentAddressSpace(), buffer,
+                    static_cast<QC::VirtAddr>(a1),
+                    static_cast<QC::usize>(len)) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::usize sent = 0;
+            const QC::Status status = App::IpcManager::instance().send(
+                static_cast<QC::u64>(a0), buffer,
+                static_cast<QC::usize>(len), sent);
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
+                return static_cast<QC::i64>(Error::BadState);
+            if (status == QC::Status::Busy)
+                return static_cast<QC::i64>(Error::WouldBlock);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            return static_cast<QC::i64>(sent);
+        }
         case Id::IpcRecv:
+        {
+            const QC::u64 cap = a2;
+            if (cap == 0 || cap > 4096 || a1 == 0 || a3 == 0)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            QC::u8 buffer[4096];
+            QC::usize received = 0;
+            const QC::Status status = App::IpcManager::instance().recv(
+                static_cast<QC::u64>(a0), buffer,
+                static_cast<QC::usize>(cap), received);
+            if (status == QC::Status::NotFound)
+                return static_cast<QC::i64>(Error::BadHandle);
+            if (status == QC::Status::InvalidParam)
+                return static_cast<QC::i64>(Error::BadState);
+            if (status == QC::Status::Busy)
+                return static_cast<QC::i64>(Error::WouldBlock);
+            if (status != QC::Status::Success)
+                return static_cast<QC::i64>(Error::Unknown);
+            if (Memory::VMM::instance().copyToUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    static_cast<QC::VirtAddr>(a1), buffer,
+                    received) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            const QC::u64 outCount = received;
+            if (Memory::VMM::instance().copyToUser(
+                    Memory::VMM::instance().currentAddressSpace(),
+                    static_cast<QC::VirtAddr>(a3), &outCount,
+                    sizeof(outCount)) != QC::Status::Success)
+                return static_cast<QC::i64>(Error::InvalidArg);
+            return static_cast<QC::i64>(received);
+        }
             return kErrNotImplemented;
         case Id::NetSocket:
         {

@@ -2,6 +2,7 @@
 #include "QCString.h"
 #include "QKMemVMM.h"
 #include "QKCapLoader.h"
+#include "QKAppIpc.h"
 
 namespace QK::App
 {
@@ -133,6 +134,7 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
+            (void)IpcManager::instance().closeForOwner(slot.pid);
             if (m_activePid == pid)
                 m_activePid = 0;
             return QC::Status::Success;
@@ -159,6 +161,7 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
+            (void)IpcManager::instance().closeForOwner(slot.pid);
             if (m_activePid == pid)
                 m_activePid = 0;
             return QC::Status::Success;

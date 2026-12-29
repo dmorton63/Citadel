@@ -185,6 +185,16 @@ target_include_directories(test_app_context PRIVATE
 )
 add_test(NAME app_context COMMAND test_app_context)
 
+add_executable(test_app_ipc
+    tools/tests/test_app_ipc.cpp
+    QKernel/Src/QKAppIpc.cpp
+)
+target_include_directories(test_app_ipc PRIVATE
+    QCCore/Include
+    QKernel/Include
+)
+add_test(NAME app_ipc COMMAND test_app_ipc)
+
 add_executable(test_smp_topology
     tools/tests/test_smp_topology.cpp
     kernel/Boot/Limine/QKBootLimineRequests.cpp
@@ -225,6 +235,7 @@ add_executable(test_cap_image
     QKernel/Src/QKAppContext.cpp
     QKernel/Src/QKAppImage.cpp
     QKernel/Src/QKAppProcessManager.cpp
+    QKernel/Src/QKAppIpc.cpp
     QKernel/Src/QKSyscallABI.cpp
     QKernel/Src/QKTime.cpp
     QKernel/Src/QKCapImage.cpp

@@ -213,9 +213,16 @@ dispatch. Window creation, destruction, show/title operations, event polling,
 and graphics surface operations remain `NotImplemented` until kernel window
 and graphics object handles are bridged to application processes.
 
-Network and IPC syscalls are reserved and fail closed. Network operations
-require `net.client` or `net.server` according to the permission matrix;
-socket/channel object handles are not yet bridged to user processes.
+Network syscalls are reserved and fail closed. Network operations require
+`net.client` or `net.server` according to the permission matrix; socket handles
+are not yet bridged to user processes.
+
+IPC channels are kernel-owned bounded byte queues. `IpcChannelCreate` creates
+receive/transmit handles for an active process, `IpcSend` copies a bounded
+buffer into the queue, and `IpcRecv` copies queued bytes back to user memory.
+Channel handles close independently; the queue is removed after both handles
+are closed. Permission enforcement for IPC remains reserved until an IPC
+permission is added to the normative matrix.
 
 `QC::JFunc::Runtime` provides host/runtime adapters for `core.fs.exists`,
 `core.fs.readText`, `core.fs.writeText`, and `core.time.monotonicNs`. It converts
