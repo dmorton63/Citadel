@@ -442,7 +442,7 @@ Suggested CLI shape:
 2. Process start ABI and `AppContext` handoff (tested with a diagnostic fixture; production launch remains pending).
 3. FileSystem and Time syscall families.
 4. Runtime adapters for `core.fs` and `core.time`.
-5. Manifest permission checks.
+5. Manifest permission checks (loader tokens and protected fs/process syscall checks implemented; signature trust remains pending).
 6. UI family bring-up for windowed applications.
 7. Network and IPC families.
 

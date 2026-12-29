@@ -39,8 +39,8 @@ Every protected operation should be checked at all three layers:
 ## 5. Validation Checklist
 
 ### 5.1 Loader
-- [ ] Manifest parser rejects malformed permission entries.
-- [ ] Capability token only includes explicitly granted permissions.
+- [x] Manifest parser rejects malformed permission entries.
+- [x] Capability token only includes explicitly granted permissions.
 - [ ] Launch is denied when signature policy requires trust and trust is missing.
 
 ### 5.2 Runtime

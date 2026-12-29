@@ -1,5 +1,6 @@
 #include "QKSyscallABI.h"
 #include "QKAppProcessManager.h"
+#include "QKCapLoader.h"
 #include "QKMemVMM.h"
 #include "QKTime.h"
 #ifndef CITADEL_TEST_NO_QFS_SYSCALLS
@@ -75,6 +76,17 @@ namespace QK::Syscall
             HandleSlot& slot = g_handles[handle - 1];
             return slot.used ? &slot : nullptr;
         }
+
+        bool permissionForCurrentProcess(QC::u64 required)
+        {
+            const QC::u32 pid = QK::App::ProcessManager::instance().currentPid();
+            if (pid == 0)
+                return false;
+            QK::App::ProcessSlotView slot{};
+            if (!QK::App::ProcessManager::instance().copySlot(pid, slot))
+                return false;
+            return (slot.permissions & required) != 0;
+        }
 #endif
     }
 
@@ -123,6 +135,17 @@ namespace QK::Syscall
                 return static_cast<QC::i64>(Error::Unknown);
             return 0;
         }
+#ifndef CITADEL_TEST_NO_QFS_SYSCALLS
+        case Id::ProcessSpawn:
+        {
+            if (!permissionForCurrentProcess(Cap::PermissionProcessSpawn))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
+            return static_cast<QC::i64>(Error::NotImplemented);
+        }
+#else
+        case Id::ProcessSpawn:
+            return static_cast<QC::i64>(Error::NotImplemented);
+#endif
         case Id::ProcessSleep:
         {
             if (!QK::Time::available())
@@ -156,6 +179,12 @@ namespace QK::Syscall
             if (!copyUserPath(a0, path, sizeof(path)) || !a3)
                 return static_cast<QC::i64>(Error::InvalidArg);
             const QC::u32 flags = static_cast<QC::u32>(a1);
+            const QC::u64 required =
+                (flags & (0x0002 | 0x0004 | 0x0008 | 0x0010)) != 0
+                    ? Cap::PermissionFsWrite
+                    : Cap::PermissionFsRead;
+            if (!permissionForCurrentProcess(required))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             QFS::OpenMode mode = QFS::OpenMode::Read;
             if ((flags & 0x0002) != 0)
                 mode = mode | QFS::OpenMode::Write;
@@ -191,6 +220,8 @@ namespace QK::Syscall
         }
         case Id::FileClose:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsRead | Cap::PermissionFsWrite))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             HandleSlot* slot = findHandle(a0);
             if (!slot)
                 return static_cast<QC::i64>(Error::BadHandle);
@@ -205,6 +236,8 @@ namespace QK::Syscall
         }
         case Id::FileRead:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsRead))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             HandleSlot* slot = findHandle(a0);
             if (!slot || slot->directory)
                 return static_cast<QC::i64>(Error::BadHandle);
@@ -239,6 +272,8 @@ namespace QK::Syscall
         }
         case Id::FileWrite:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsWrite))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             HandleSlot* slot = findHandle(a0);
             if (!slot || slot->directory)
                 return static_cast<QC::i64>(Error::BadHandle);
@@ -270,6 +305,8 @@ namespace QK::Syscall
         }
         case Id::FileSeek:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsWrite))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             HandleSlot* slot = findHandle(a0);
             if (!slot || slot->directory)
                 return static_cast<QC::i64>(Error::BadHandle);
@@ -297,6 +334,8 @@ namespace QK::Syscall
         }
         case Id::FileStat:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsRead))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             char path[256]{};
             if (!copyUserPath(a0, path, sizeof(path)) || a1 == 0)
                 return static_cast<QC::i64>(Error::InvalidArg);
@@ -319,6 +358,8 @@ namespace QK::Syscall
         }
         case Id::FileRemove:
         {
+            if (!permissionForCurrentProcess(Cap::PermissionFsWrite))
+                return static_cast<QC::i64>(Error::CapabilityDenied);
             char path[256]{};
             if (!copyUserPath(a0, path, sizeof(path)))
                 return static_cast<QC::i64>(Error::InvalidArg);
@@ -362,7 +403,6 @@ namespace QK::Syscall
             return static_cast<QC::i64>(Error::NotImplemented);
 #endif
         case Id::ProcessExit:
-        case Id::ProcessSpawn:
         case Id::ThreadSelf:
         case Id::ThreadCreate:
         case Id::ThreadJoin:

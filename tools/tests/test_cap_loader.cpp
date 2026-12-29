@@ -110,6 +110,39 @@ namespace
         sealTestPackage(package);
         return package;
     }
+
+    std::vector<QC::u8> makePackageWithManifest(const char* manifest)
+    {
+        const std::size_t manifestSize = std::strlen(manifest);
+        const std::size_t payloadOffset =
+            (kHeaderSize + manifestSize + 15) & ~static_cast<std::size_t>(15);
+        std::vector<QC::u8> elf = makeElf();
+        std::vector<QC::u8> package(payloadOffset + elf.size(), 0);
+        package[0] = 'C';
+        package[1] = 'A';
+        package[2] = 'P';
+        package[3] = '0';
+        writeU16(package.data() + 4, 2);
+        writeU16(package.data() + 6, 1);
+        writeU32(package.data() + 8, kHeaderSize);
+        writeU32(package.data() + 16, 1);
+        writeU64(package.data() + 20, kHeaderSize);
+        writeU64(package.data() + 28, manifestSize);
+        writeU64(package.data() + 36, payloadOffset);
+        writeU64(package.data() + 44, elf.size());
+        std::memcpy(package.data() + kHeaderSize, manifest, manifestSize);
+        std::memcpy(package.data() + payloadOffset, elf.data(), elf.size());
+        QC::u8 manifestDigest[32];
+        QC::u8 payloadDigest[32];
+        QC::u8 material[68 + 32 + 32] = {};
+        QC::Sha256(package.data() + kHeaderSize, manifestSize, manifestDigest);
+        QC::Sha256(package.data() + payloadOffset, elf.size(), payloadDigest);
+        std::memcpy(material, package.data(), 68);
+        std::memcpy(material + 68, manifestDigest, sizeof(manifestDigest));
+        std::memcpy(material + 100, payloadDigest, sizeof(payloadDigest));
+        QC::Sha256(material, sizeof(material), package.data() + 68);
+        return package;
+    }
 }
 
 int main(int argc, char** argv)
@@ -166,11 +199,40 @@ int main(int argc, char** argv)
     assert(parsed.formatVersion == 2);
     assert(parsed.abiVersion == 1);
     assert(parsed.payloadType == 1);
+    assert(parsed.permissions == 0);
     assert(parsed.manifestOffset == kManifestOffset);
     assert(parsed.manifestSize == kManifestSize);
     assert(parsed.payloadOffset == kPayloadOffset);
     assert(parsed.payloadSize == kElfSize);
     assert(parsed.elfEntry == kElfHeaderSize + kElfProgramHeaderSize);
+    assert(parsed.permissions == 0);
+
+    package = makePackageWithManifest(
+        "{\"appId\":\"test.hello\",\"version\":\"1.0.0\","
+        "\"entry\":\"_citadel_app_entry\",\"minPlatformVersion\":\"0.1\","
+        "\"permissions\":[\"fs.read\",\"fs.write\",\"process.spawn\"]}");
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::None);
+    assert(parsed.permissions ==
+           (QK::Cap::PermissionFsRead | QK::Cap::PermissionFsWrite |
+            QK::Cap::PermissionProcessSpawn));
+
+    package = makePackageWithManifest(
+        "{\"appId\":\"test.hello\",\"version\":\"1.0.0\","
+        "\"entry\":\"_citadel_app_entry\",\"minPlatformVersion\":\"0.1\","
+        "\"permissions\":[\"fs.read\",\"fs.read\"]}");
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidManifest);
+
+    package = makePackageWithManifest(
+        "{\"appId\":\"test.hello\",\"version\":\"1.0.0\","
+        "\"entry\":\"_citadel_app_entry\",\"minPlatformVersion\":\"0.1\","
+        "\"permissions\":[\"unknown.permission\"]}");
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidManifest);
+
+    package = makePackageWithManifest(
+        "{\"appId\":\"test.hello\",\"version\":\"1.0.0\","
+        "\"entry\":\"_citadel_app_entry\",\"minPlatformVersion\":\"0.1\","
+        "\"permissions\":\"fs.read\"}");
+    assert(QK::Cap::validate(package.data(), package.size(), parsed) == ValidationError::InvalidManifest);
 
     package = makeValidPackage();
     package[kPayloadOffset + kElfSize - 1] ^= 1;

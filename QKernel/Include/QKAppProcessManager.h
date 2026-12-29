@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QKAppProcess.h"
+#include "QKCapLoader.h"
 
 namespace QK::App
 {
@@ -19,6 +20,7 @@ namespace QK::App
         QC::u32 parentPid = 0;
         QC::i32 exitCode = 0;
         QC::PhysAddr addressSpace = 0;
+        QC::u64 permissions = 0;
         ProcessSlotState state = ProcessSlotState::Empty;
     };
 
@@ -49,6 +51,7 @@ namespace QK::App
             QC::u32 parentPid = 0;
             QC::i32 exitCode = 0;
             ProcessSlotState state = ProcessSlotState::Empty;
+            QC::u64 permissions = 0;
             char name[32] = {};
             ProcessImage<256> image;
         };

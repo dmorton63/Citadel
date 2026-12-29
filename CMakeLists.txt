@@ -162,11 +162,13 @@ add_test(NAME xhci_hid COMMAND test_xhci_hid)
 add_executable(test_cap_loader
     tools/tests/test_cap_loader.cpp
     QKernel/Src/QKCapLoader.cpp
+    QCSerialization/Src/QCJson.cpp
     QCCore/Src/QCSha256.cpp
     QCCore/Src/QCString.cpp
 )
 target_include_directories(test_cap_loader PRIVATE
     QCCore/Include
+    QCSerialization/Include
     QKernel/Include
 )
 add_test(NAME cap_loader COMMAND test_cap_loader)
@@ -232,12 +234,14 @@ add_executable(test_cap_image
     QKMemory/Src/QKMemTranslator.cpp
     QCCore/Src/QCSha256.cpp
     QCCore/Src/QCString.cpp
+    QCSerialization/Src/QCJson.cpp
 )
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_QFS_SYSCALLS=1)
 target_include_directories(test_cap_image PRIVATE
     QCCore/Include
     QKernel/Include
     QKMemory/Include
+    QCSerialization/Include
 )
 add_test(NAME cap_image COMMAND test_cap_image)
 

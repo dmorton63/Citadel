@@ -31,7 +31,9 @@ namespace
 {
     constexpr QC::PhysAddr kPhysicalBase = 0x100000;
     constexpr QC::usize kPhysicalPages = 128;
-    constexpr QC::usize kPayload = 144;
+    constexpr QC::usize kPayload = 160;
+    constexpr char kManifest[] = "{\"permissions\":[]}";
+    constexpr QC::usize kManifestSize = sizeof(kManifest) - 1;
     constexpr QC::usize kElfSize = 0x1700;
     constexpr QC::usize kCodeOffset = 0x203;
     constexpr QC::usize kCodeSize = 5000;
@@ -56,7 +58,7 @@ namespace
     {
         QC::u8 material[132] = {};
         std::memcpy(material, package.data(), 68);
-        QC::Sha256(package.data() + 128, 2, material + 68);
+        QC::Sha256(package.data() + 128, kManifestSize, material + 68);
         QC::Sha256(package.data() + kPayload, kElfSize, material + 100);
         QC::Sha256(material, sizeof(material), package.data() + 68);
     }
@@ -70,11 +72,10 @@ namespace
         write(bytes.data() + 8, 128, 4);
         write(bytes.data() + 16, 1, 4);
         write(bytes.data() + 20, 128, 8);
-        write(bytes.data() + 28, 2, 8);
+        write(bytes.data() + 28, kManifestSize, 8);
         write(bytes.data() + 36, kPayload, 8);
         write(bytes.data() + 44, kElfSize, 8);
-        bytes[128] = '{';
-        bytes[129] = '}';
+        std::memcpy(bytes.data() + 128, kManifest, kManifestSize);
         QC::u8* elf = bytes.data() + kPayload;
         std::memcpy(elf, "\x7f" "ELF", 4);
         elf[4] = 2;

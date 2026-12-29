@@ -74,6 +74,15 @@ def validate_manifest(raw: bytes) -> None:
         for permission in permissions
     ):
         raise ValueError("manifest field 'permissions' must be an array of non-empty strings")
+    known_permissions = {
+        "fs.read", "fs.write", "process.spawn", "net.client", "net.server",
+        "ui.window", "device.input", "security.inspect", "security.attest",
+    }
+    for permission in permissions:
+        if permission not in known_permissions:
+            raise ValueError(f"manifest contains unknown permission: {permission}")
+    if len(set(permissions)) != len(permissions):
+        raise ValueError("manifest contains duplicate permission")
 
     if "signing" in manifest:
         signing = manifest["signing"]

@@ -2,6 +2,8 @@
 #include "QKCapElfInternal.h"
 
 #include "QCSha256.h"
+#include "QCJson.h"
+#include "QCString.h"
 
 namespace QK::Cap
 {
@@ -51,6 +53,58 @@ namespace QK::Cap
             package.signatureSize = 0;
             package.imageSize = 0;
             package.elfEntry = 0;
+            package.permissions = 0;
+        }
+
+        bool parsePermissions(const QC::u8* manifest, QC::u64 manifestSize,
+                              QC::u64& outPermissions)
+        {
+            outPermissions = 0;
+            QC::JSON::Value root;
+            if (!QC::JSON::parseEx(reinterpret_cast<const char*>(manifest),
+                                   static_cast<QC::usize>(manifestSize), root,
+                                   QC::JSON::Parser::Options{}))
+                return false;
+            if (!root.isObject())
+                return false;
+            const QC::JSON::Value* permissions = root.find("permissions");
+            if (!permissions || !permissions->isArray())
+                return false;
+            const QC::JSON::Array* entries = permissions->asArray();
+            if (!entries)
+                return false;
+            for (QC::usize i = 0; i < entries->size(); ++i)
+            {
+                const QC::JSON::Value* entry = (*entries)[i];
+                if (!entry || !entry->isString())
+                    return false;
+                const char* permission = entry->asString();
+                QC::u64 bit = 0;
+                if (QC::String::strcmp(permission, "fs.read") == 0)
+                    bit = PermissionFsRead;
+                else if (QC::String::strcmp(permission, "fs.write") == 0)
+                    bit = PermissionFsWrite;
+                else if (QC::String::strcmp(permission, "process.spawn") == 0)
+                    bit = PermissionProcessSpawn;
+                else if (QC::String::strcmp(permission, "net.client") == 0)
+                    bit = PermissionNetClient;
+                else if (QC::String::strcmp(permission, "net.server") == 0)
+                    bit = PermissionNetServer;
+                else if (QC::String::strcmp(permission, "ui.window") == 0)
+                    bit = PermissionUiWindow;
+                else if (QC::String::strcmp(permission, "device.input") == 0)
+                    bit = PermissionDeviceInput;
+                else if (QC::String::strcmp(permission, "security.inspect") == 0)
+                    bit = PermissionSecurityInspect;
+                else if (QC::String::strcmp(permission, "security.attest") == 0)
+                    bit = PermissionSecurityAttest;
+                else
+                    return false;
+                if ((outPermissions & bit) != 0)
+                    return false;
+                outPermissions |= bit;
+            }
+            return true;
         }
 
         ValidationError validateElf(const QC::u8* bytes, QC::u64 size, QC::u64& outEntry)
@@ -232,6 +286,10 @@ namespace QK::Cap
                 digestDifference |= calculatedDigest[i] ^ bytes[kDigestOffset + i];
             if (digestDifference != 0)
                 return ValidationError::BadDigest;
+
+            if (!parsePermissions(bytes + outPackage.manifestOffset,
+                                  outPackage.manifestSize, outPackage.permissions))
+                return ValidationError::InvalidManifest;
 
             return ValidationError::None;
         }

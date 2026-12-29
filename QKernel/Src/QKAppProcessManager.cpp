@@ -1,6 +1,7 @@
 #include "QKAppProcessManager.h"
 #include "QCString.h"
 #include "QKMemVMM.h"
+#include "QKCapLoader.h"
 
 namespace QK::App
 {
@@ -23,6 +24,9 @@ namespace QK::App
                                   const QC::u8* bytes, QC::usize size,
                                   const ImageLayout& layout, const ContextInput& context)
     {
+        Cap::Package packageInfo;
+        if (Cap::validate(bytes, size, packageInfo) != Cap::ValidationError::None)
+            return 0;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
@@ -36,6 +40,7 @@ namespace QK::App
             slot.parentPid = parentPid;
             slot.exitCode = 0;
             slot.state = ProcessSlotState::Prepared;
+            slot.permissions = packageInfo.permissions;
             QC::String::strncpy(slot.name, name ? name : "process", sizeof(slot.name) - 1);
 
             const QC::Status status = slot.image.prepare(bytes, size, layout, context);
@@ -48,6 +53,7 @@ namespace QK::App
                         slot.used = false;
                         slot.pid = 0;
                         slot.parentPid = 0;
+                        slot.permissions = 0;
                         slot.state = ProcessSlotState::Empty;
                     }
                     else
@@ -122,6 +128,7 @@ namespace QK::App
             slot.pid = 0;
             slot.parentPid = 0;
             slot.exitCode = 0;
+            slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
             return QC::Status::Success;
         }
@@ -145,6 +152,7 @@ namespace QK::App
             slot.pid = 0;
             slot.parentPid = 0;
             slot.exitCode = 0;
+            slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
             return QC::Status::Success;
         }
@@ -183,7 +191,7 @@ namespace QK::App
             if (slot.used && slot.pid == pid)
             {
                 out = {slot.pid, slot.parentPid, slot.exitCode,
-                       slot.image.image().addressSpace(), slot.state};
+                       slot.image.image().addressSpace(), slot.permissions, slot.state};
                 return true;
             }
         }
@@ -200,7 +208,7 @@ namespace QK::App
             const Slot& slot = m_slots[i];
             if (slot.used)
                 out[count++] = {slot.pid, slot.parentPid, slot.exitCode,
-                                slot.image.image().addressSpace(), slot.state};
+                                slot.image.image().addressSpace(), slot.permissions, slot.state};
         }
         return count;
     }
