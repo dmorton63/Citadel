@@ -159,6 +159,10 @@ add_executable(test_xhci_hid tools/tests/test_xhci_hid.cpp)
 target_include_directories(test_xhci_hid PRIVATE QCCore/Include)
 add_test(NAME xhci_hid COMMAND test_xhci_hid)
 
+add_executable(test_xhci_completion tools/tests/test_xhci_completion.cpp)
+target_include_directories(test_xhci_completion PRIVATE QCCore/Include)
+add_test(NAME xhci_completion COMMAND test_xhci_completion)
+
 add_executable(test_cap_loader
     tools/tests/test_cap_loader.cpp
     QKernel/Src/QKCapLoader.cpp

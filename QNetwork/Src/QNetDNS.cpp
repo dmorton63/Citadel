@@ -3,6 +3,7 @@
 
 #include "QNetDNS.h"
 
+#include "QNetDNSParse.h"
 #include "QNetStack.h"
 #include "QNetUDP.h"
 
@@ -14,19 +15,6 @@ namespace QNet
     static inline QC::u16 htons(QC::u16 v)
     {
         return static_cast<QC::u16>((v >> 8) | (v << 8));
-    }
-
-    static inline QC::u16 ntohs(QC::u16 v)
-    {
-        return htons(v);
-    }
-
-    static inline QC::u32 ntohl(QC::u32 v)
-    {
-        return ((v >> 24) & 0x000000FF) |
-               ((v >> 8) & 0x0000FF00) |
-               ((v << 8) & 0x00FF0000) |
-               ((v << 24) & 0xFF000000);
     }
 
     struct DNSHeader
@@ -146,42 +134,6 @@ namespace QNet
         return Stack::instance().udp()->send(m_server, 53, m_binding->port, buf, off);
     }
 
-    bool DNSClient::skipName(const QC::u8 *msg, QC::usize msgLen, QC::usize &offset)
-    {
-        // Follows RFC 1035 name encoding enough to advance the cursor. Allows compression pointers.
-        if (!msg)
-            return false;
-
-        QC::usize steps = 0;
-        while (offset < msgLen && steps++ < 64)
-        {
-            const QC::u8 len = msg[offset];
-            if (len == 0)
-            {
-                offset += 1;
-                return true;
-            }
-
-            // compression pointer: 11xxxxxx xxxxxxxx
-            if ((len & 0xC0) == 0xC0)
-            {
-                if (offset + 2 > msgLen)
-                    return false;
-                offset += 2;
-                return true;
-            }
-
-            if (len & 0xC0)
-                return false;
-
-            if (offset + 1 + len > msgLen)
-                return false;
-            offset += 1 + len;
-        }
-
-        return false;
-    }
-
     bool DNSClient::poll(IPv4Address *outAddress)
     {
         if (!m_active || !m_binding)
@@ -194,78 +146,11 @@ namespace QNet
         if (n <= 0)
             return false;
 
-        const QC::usize len = static_cast<QC::usize>(n);
-        if (len < sizeof(DNSHeader))
+        if (!parseDnsResponse(buf, static_cast<QC::usize>(n), m_txid, outAddress))
             return false;
 
-        const auto *hdr = reinterpret_cast<const DNSHeader *>(buf);
-        if (ntohs(hdr->id) != m_txid)
-            return false;
-
-        // Must be a response.
-        const QC::u16 flags = ntohs(hdr->flags);
-        const bool qr = (flags & 0x8000) != 0;
-        const QC::u16 rcode = (flags & 0x000F);
-        if (!qr || rcode != 0)
-            return false;
-
-        const QC::u16 qd = ntohs(hdr->qdcount);
-        const QC::u16 an = ntohs(hdr->ancount);
-
-        QC::usize off = sizeof(DNSHeader);
-
-        // Skip questions.
-        for (QC::u16 i = 0; i < qd; ++i)
-        {
-            if (!skipName(buf, len, off))
-                return false;
-            if (off + 4 > len)
-                return false;
-            off += 4; // type+class
-        }
-
-        // Parse answers; return first A record.
-        for (QC::u16 i = 0; i < an; ++i)
-        {
-            if (!skipName(buf, len, off))
-                return false;
-            if (off + 10 > len)
-                return false;
-
-            const QC::u16 type = static_cast<QC::u16>((buf[off] << 8) | buf[off + 1]);
-            const QC::u16 cls = static_cast<QC::u16>((buf[off + 2] << 8) | buf[off + 3]);
-            QC::u32 ttl_be =
-                (static_cast<QC::u32>(buf[off + 4]) << 24) |
-                (static_cast<QC::u32>(buf[off + 5]) << 16) |
-                (static_cast<QC::u32>(buf[off + 6]) << 8) |
-                (static_cast<QC::u32>(buf[off + 7]) << 0);
-            (void)ntohl(ttl_be);
-            const QC::u16 rdlen = static_cast<QC::u16>((buf[off + 8] << 8) | buf[off + 9]);
-            off += 10;
-
-            if (off + rdlen > len)
-                return false;
-
-            if (type == 1 && cls == 1 && rdlen == 4)
-            {
-                if (outAddress)
-                {
-                    IPv4Address a{};
-                    a.octets[0] = buf[off + 0];
-                    a.octets[1] = buf[off + 1];
-                    a.octets[2] = buf[off + 2];
-                    a.octets[3] = buf[off + 3];
-                    *outAddress = a;
-                }
-
-                m_active = false;
-                return true;
-            }
-
-            off += rdlen;
-        }
-
-        return false;
+        m_active = false;
+        return true;
     }
 
 } // namespace QNet

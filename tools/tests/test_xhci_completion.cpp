@@ -51,5 +51,28 @@ int main()
     assert(waitForCompletion(pending, 5000, false, []() {}, clock, []() {}, 20) ==
            CompletionWaitResult::SpinLimit);
 
+    // A handler that polls again (shell command pumping input) must not see its own
+    // event twice or lose ring position, including across the wrap.
+    TRB ring[4]{};
+    QC::u32 dequeue = 3;
+    bool cycle = true;
+    ring[3] = {1, 0, TRB_CYCLE};
+    ring[0] = {2, 0, 0};
+    ring[1] = {3, 0, 1u << 1}; // stale entry from the previous lap
+    ring[1].control |= TRB_CYCLE;
+    QC::u64 seen = 0;
+    auto drain = [&](auto &self) -> void
+    {
+        drainEventRing(ring, 4, dequeue, cycle, []() {}, [&](const TRB &next)
+                       {
+                           seen = seen * 10 + next.parameter;
+                           if (next.parameter == 1)
+                               self(self);
+                       });
+    };
+    drain(drain);
+    assert(seen == 12);
+    assert(dequeue == 1 && !cycle);
+
     std::cout << "xHCI completion matching tests passed\n";
 }

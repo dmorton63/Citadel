@@ -32,8 +32,6 @@ namespace QNet
         bool m_active;
 
         QC::Status sendQuery(const char *name);
-
-        static bool skipName(const QC::u8 *msg, QC::usize msgLen, QC::usize &offset);
     };
 
 } // namespace QNet

@@ -1491,50 +1491,39 @@ namespace QKDrv
         void XHCIControllerImpl::processEvents()
         {
             static QC::u32 evtCount = 0;
-            while (true)
-            {
-                TRB &event = m_eventRing[m_eventDequeue];
-
-                // Check cycle bit
-                bool eventCycle = (event.control & TRB_CYCLE) != 0;
-                if (eventCycle != m_eventCycle)
-                    break; // No more events
-
-                ++evtCount;
-                TRBType type = getTRBType(event);
-                if (evtCount <= 10 || evtCount % 1000 == 0)
+            drainEventRing(
+                m_eventRing, RING_SIZE, m_eventDequeue, m_eventCycle,
+                [&]()
                 {
-                    QC_LOG_INFO("xHCI", "Event #%u: type=%u", evtCount, static_cast<QC::u8>(type));
-                }
-
-                switch (type)
+                    // Update ERDP (with EHB bit to clear busy)
+                    m_interrupter->erdp =
+                        (m_eventRingPhys + m_eventDequeue * sizeof(TRB)) | (1 << 3);
+                },
+                [&](const TRB &event)
                 {
-                case TRBType::CommandComplete:
-                    handleCommandComplete(event);
-                    break;
-                case TRBType::TransferEvent:
-                    handleTransferEvent(event);
-                    break;
-                case TRBType::PortStatusChange:
-                    handlePortStatusChange(event);
-                    break;
-                default:
-                    QC_LOG_DEBUG("xHCI", "Unhandled event type %u", static_cast<QC::u8>(type));
-                    break;
-                }
+                    ++evtCount;
+                    TRBType type = getTRBType(event);
+                    if (evtCount <= 10 || evtCount % 1000 == 0)
+                    {
+                        QC_LOG_INFO("xHCI", "Event #%u: type=%u", evtCount, static_cast<QC::u8>(type));
+                    }
 
-                // Advance dequeue pointer
-                m_eventDequeue++;
-                if (m_eventDequeue >= RING_SIZE)
-                {
-                    m_eventDequeue = 0;
-                    m_eventCycle = !m_eventCycle;
-                }
-
-                // Update ERDP (with EHB bit to clear busy)
-                m_interrupter->erdp =
-                    (m_eventRingPhys + m_eventDequeue * sizeof(TRB)) | (1 << 3);
-            }
+                    switch (type)
+                    {
+                    case TRBType::CommandComplete:
+                        handleCommandComplete(event);
+                        break;
+                    case TRBType::TransferEvent:
+                        handleTransferEvent(event);
+                        break;
+                    case TRBType::PortStatusChange:
+                        handlePortStatusChange(event);
+                        break;
+                    default:
+                        QC_LOG_DEBUG("xHCI", "Unhandled event type %u", static_cast<QC::u8>(type));
+                        break;
+                    }
+                });
         }
 
         static const char *completionCodeName(CompletionCode code)

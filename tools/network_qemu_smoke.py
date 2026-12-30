@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the live DHCP smoke under the existing e1000/QEMU setup."""
+"""Run the live DHCP and ping smoke with an e1000 NIC and a USB-only keyboard."""
 
 from __future__ import annotations
 
@@ -109,6 +109,22 @@ def main() -> int:
                 raise RuntimeError("DHCP lease was not applied")
 
             print("PASS: DHCP lease")
+
+            # A second command also proves the USB keyboard survived a command
+            # that pumps input while it runs.
+            offset = len(serial_text)
+            time.sleep(1)
+            type_slow(client, "ping 10.0.2.2 3000")
+            result = wait_for_text(
+                serial_path,
+                ("ping: reply from 10.0.2.2", "ping: timeout"),
+                args.timeout,
+                offset,
+            )
+            if result == "ping: timeout":
+                raise RuntimeError("gateway ping timed out")
+
+            print("PASS: gateway ping")
             return 0
         except (OSError, RuntimeError, TimeoutError, ValueError) as error:
             detail = ""

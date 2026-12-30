@@ -111,6 +111,25 @@ namespace QKDrv
             return pending && getSlotId(event) == slot && ((event.control >> 16) & 0x1F) == endpoint;
         }
 
+        // Handlers can run shell commands that poll the controller again, so each
+        // event is copied and consumed before it is dispatched.
+        template <typename Index, typename Consumed, typename Dispatch>
+        void drainEventRing(const TRB *ring, QC::u32 size, Index &dequeue, bool &cycle,
+                            Consumed consumed, Dispatch dispatch)
+        {
+            while (((ring[dequeue].control & TRB_CYCLE) != 0) == cycle)
+            {
+                const TRB event = ring[dequeue];
+                if (++dequeue >= size)
+                {
+                    dequeue = 0;
+                    cycle = !cycle;
+                }
+                consumed();
+                dispatch(event);
+            }
+        }
+
         enum class CompletionWaitResult
         {
             Completed,

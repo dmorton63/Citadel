@@ -217,10 +217,12 @@ Network syscalls are reserved and fail closed. Network operations require
 `net.client` or `net.server` according to the permission matrix; socket handles
 are not yet bridged to user processes.
 
-Live DHCPv4 smoke is available through `tools/network_qemu_smoke.py`. It boots
-the BIOS/QEMU e1000 path, acquires a lease, and writes `build/network.pcap`
-for packet verification. The suite validates the full DISCOVER/OFFER/REQUEST/
-ACK exchange through the existing terminal command path.
+Live network smoke is available through `tools/network_qemu_smoke.py`. It boots
+the BIOS/QEMU e1000 path with a USB-only keyboard, acquires a DHCP lease, pings
+the gateway, and writes `build/network.pcap` for packet verification. The second
+command also checks that input survives a command that pumps the xHCI
+controller. DNS has host parser tests only; it is not asserted live because the
+result depends on the host's resolver.
 
 Process-owned network socket handles are owner-bound: bind, connect, listen,
 send, recv, and close resolve the active PID together with the handle and reject
