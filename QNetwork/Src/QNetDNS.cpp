@@ -3,7 +3,6 @@
 
 #include "QNetDNS.h"
 
-#include "QNetDNSParse.h"
 #include "QNetStack.h"
 #include "QNetUDP.h"
 
@@ -28,7 +27,8 @@ namespace QNet
     } __attribute__((packed));
 
     DNSClient::DNSClient()
-        : m_binding(nullptr), m_server{}, m_txid(0), m_active(false)
+        : m_binding(nullptr), m_server{}, m_txid(0), m_active(false),
+          m_result(DnsResult::Ignored), m_name{}
     {
     }
 
@@ -47,6 +47,25 @@ namespace QNet
         m_active = false;
         m_server.value = 0;
         m_txid = 0;
+        m_result = DnsResult::Ignored;
+        m_name[0] = '\0';
+    }
+
+    const char *DNSClient::failureReason() const
+    {
+        switch (m_result)
+        {
+        case DnsResult::NameNotFound:
+            return "name not found";
+        case DnsResult::ServerError:
+            return "server error";
+        case DnsResult::Truncated:
+            return "reply truncated";
+        case DnsResult::NoAddress:
+            return "no IPv4 address";
+        default:
+            return nullptr;
+        }
     }
 
     QC::Status DNSClient::begin(IPv4Address server, const char *name, QC::u16 txid)
@@ -58,8 +77,14 @@ namespace QNet
         if (server.value == 0)
             return QC::Status::InvalidParam;
 
+        const QC::usize nameLen = QC::String::strlen(name);
+        if (nameLen > DnsMaxNameLength + (name[nameLen - 1] == '.' ? 1 : 0))
+            return QC::Status::InvalidParam;
+
         m_server = server;
         m_txid = txid;
+        QC::String::strncpy(m_name, name, sizeof(m_name) - 1);
+        m_name[sizeof(m_name) - 1] = '\0';
 
         m_binding = Stack::instance().udp()->bind(0);
         if (!m_binding)
@@ -146,11 +171,13 @@ namespace QNet
         if (n <= 0)
             return false;
 
-        if (!parseDnsResponse(buf, static_cast<QC::usize>(n), m_txid, outAddress))
+        const DnsResult result = parseDnsResponse(buf, static_cast<QC::usize>(n), m_txid, m_name, outAddress);
+        if (result == DnsResult::Ignored)
             return false;
 
+        m_result = result;
         m_active = false;
-        return true;
+        return result == DnsResult::Address;
     }
 
 } // namespace QNet

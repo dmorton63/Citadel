@@ -479,6 +479,8 @@ namespace QD::Html
                         resolved = true;
                         break;
                     }
+                    if (dns.failureReason())
+                        break;
                     QK::Time::sleep(10);
                 }
                 if (!resolved)

@@ -224,6 +224,11 @@ command also checks that input survives a command that pumps the xHCI
 controller. DNS has host parser tests only; it is not asserted live because the
 result depends on the host's resolver.
 
+The DNS client accepts only a reply echoing its question, and only an A record
+owned by that name or its CNAME chain. Server errors, truncated replies and
+names without an IPv4 address fail immediately. There is no retransmit or TCP
+fallback, and transaction IDs and source ports remain predictable.
+
 Process-owned network socket handles are owner-bound: bind, connect, listen,
 send, recv, and close resolve the active PID together with the handle and reject
 cross-process use. Socket cleanup is included in process cancellation and reap.

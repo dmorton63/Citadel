@@ -2405,6 +2405,15 @@ namespace QK::CmdCenter
                 QK::System::pump();
                 if (client.poll(&out))
                     return true;
+                if (const char *reason = client.failureReason())
+                {
+                    char line[64];
+                    QC::String::memset(line, 0, sizeof(line));
+                    (void)appendString(line, sizeof(line), "resolve: ");
+                    (void)appendString(line, sizeof(line), reason);
+                    ctx.writeLine(line);
+                    return false;
+                }
                 QK::Time::sleep(10);
             }
 
@@ -7556,6 +7565,16 @@ namespace QK::CmdCenter
                     (void)appendString(line, sizeof(line), name);
                     (void)appendString(line, sizeof(line), " -> ");
                     (void)appendString(line, sizeof(line), ipBuf);
+                    ctx.writeLine(line);
+                    return true;
+                }
+
+                if (const char *reason = client.failureReason())
+                {
+                    char line[64];
+                    QC::String::memset(line, 0, sizeof(line));
+                    (void)appendString(line, sizeof(line), "nslookup: ");
+                    (void)appendString(line, sizeof(line), reason);
                     ctx.writeLine(line);
                     return true;
                 }
