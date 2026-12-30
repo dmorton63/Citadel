@@ -253,6 +253,8 @@ ACKs outside the unacknowledged send window are ignored, and payload or FIN
 segments outside receive sequence order are not accepted.
 The receive window equals free space in the 8192-byte receive ring. Full-window
 payload is acknowledged but not accepted until ring space becomes available.
+Outbound TCP data is sent in 1460-byte MSS segments; only one retransmit-tracked
+segment may be in flight, and the peer-advertised receive window is honored.
 
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with

@@ -739,8 +739,11 @@ namespace QNet
         if (conn->txInFlightLen != 0)
             return 0;
 
-        // For simplicity, send data in one segment (real implementation would segment)
+        // Segment large writes into MSS-sized packets. The next segment can be
+        // submitted after the first is acknowledged.
         QC::usize toSend = length;
+        if (toSend > 1460)
+            toSend = 1460;
         if (toSend > conn->sendWindow)
             toSend = conn->sendWindow;
 
@@ -925,6 +928,7 @@ namespace QNet
             {
                 conn->recvNext = seqNum + 1;
                 conn->sendUnacked = ackNum;
+                conn->sendWindow = ntohs(header->window);
                 onAckAdvance(conn, ackNum);
 
                 conn->synRetries = 0;
@@ -956,6 +960,7 @@ namespace QNet
             if (validAck)
             {
                 conn->sendUnacked = ackNum;
+                conn->sendWindow = ntohs(header->window);
                 onAckAdvance(conn, ackNum);
             }
 

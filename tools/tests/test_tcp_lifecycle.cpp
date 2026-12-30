@@ -129,6 +129,7 @@ static void deliver(QC::u16 peerPort, QC::u16 localPort, QC::u8 flags, QC::u32 s
     header->ackNumber = swap32(ack);
     header->dataOffset = 5 << 4;
     header->flags = flags;
+    header->window = swap16(8192);
     std::memcpy(packet.data() + sizeof(TCPHeader), data.data(), data.size());
     header->checksum = swap16(checksumOf(packet, peerAddress(), IPv4Address{}));
     if (corrupt)
@@ -281,6 +282,31 @@ static void testPassiveCloseIsReaped()
     assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
 }
 
+static void testSegmentation()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    TCPConnection *conn = g_tcp.connect(peerAddress(), 80);
+    const QC::u16 port = conn->localPort;
+    const QC::u32 initial = conn->sendNext;
+
+    deliver(80, port, SYN | ACK, 500, initial);
+    assert(conn->state == TCPState::Established);
+
+    std::string data(3000, 'x');
+    g_sent.clear();
+    assert(g_tcp.send(conn, data.data(), data.size()) == 1460);
+    assert(g_sent.size() == 1 && g_sent.back().data.size() == 1460);
+    assert(g_tcp.send(conn, data.data(), data.size()) == 0);
+
+    deliver(80, port, ACK, 501, initial + 1460);
+    assert(g_tcp.send(conn, data.data(), data.size()) == 1460);
+    assert(g_sent.back().data.size() == 1460);
+
+    g_tcp.drop(conn);
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
 static void testReceiveWindow()
 {
     TCPConnection *listener = g_tcp.listen(80);
@@ -365,6 +391,7 @@ static void testCorruptAndForgedSegments()
 
 int main()
 {
+    testSegmentation();
     testReceiveWindow();
     testCorruptAndForgedSegments();
     testListenAndAccept();
