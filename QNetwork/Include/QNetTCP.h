@@ -97,6 +97,9 @@ namespace QNet
         // Buffers
         QC::u8 *sendBuffer;
         QC::usize sendBufferSize;
+        QC::usize sendHead;
+        QC::usize sendTail;
+        QC::usize sendCount;
         QC::u8 *recvBuffer;
         QC::usize recvBufferSize;
 
@@ -214,6 +217,7 @@ namespace QNet
         void sendSegment(TCPConnection *conn, QC::u8 flags,
                          const void *data, QC::usize length,
                          QC::u32 seqNumber, QC::u32 ackNumber);
+        void flushSendQueue(TCPConnection *conn);
         void processSegment(TCPConnection *conn, IPv4Address sourceAddr, const TCPHeader *header,
                             const void *data, QC::usize length);
 

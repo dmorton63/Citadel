@@ -484,6 +484,9 @@ namespace QNet
 
         conn->sendBuffer = static_cast<QC::u8 *>(heap.allocate(DEFAULT_SEND_BUFFER));
         conn->sendBufferSize = DEFAULT_SEND_BUFFER;
+        conn->sendHead = 0;
+        conn->sendTail = 0;
+        conn->sendCount = 0;
         conn->recvBuffer = static_cast<QC::u8 *>(heap.allocate(DEFAULT_RECV_BUFFER));
         conn->recvBufferSize = DEFAULT_RECV_BUFFER;
 
@@ -734,43 +737,54 @@ namespace QNet
 
         if (!data || length == 0)
             return 0;
-
-        // Only support one in-flight tracked data segment for now.
-        if (conn->txInFlightLen != 0)
+        if (!conn->sendBuffer || conn->sendBufferSize == 0)
             return 0;
 
-        // Segment large writes into MSS-sized packets. The next segment can be
-        // submitted after the first is acknowledged.
-        QC::usize toSend = length;
+        const QC::usize freeSpace = conn->sendBufferSize - conn->sendCount;
+        const QC::usize accepted = ringWrite(conn->sendBuffer, conn->sendBufferSize,
+                                             conn->sendTail, conn->sendCount,
+                                             static_cast<const QC::u8 *>(data),
+                                             (length < freeSpace) ? length : freeSpace);
+        flushSendQueue(conn);
+        return static_cast<QC::isize>(accepted);
+    }
+
+    void TCP::flushSendQueue(TCPConnection *conn)
+    {
+        if (!conn || conn->state != TCPState::Established ||
+            conn->txInFlightLen != 0 || conn->sendCount == 0)
+            return;
+
+        QC::usize toSend = conn->sendCount;
         if (toSend > 1460)
             toSend = 1460;
         if (toSend > conn->sendWindow)
             toSend = conn->sendWindow;
+        if (toSend == 0)
+            return;
+
+        QC::u8 segment[1460];
+        const QC::usize n = ringRead(conn->sendBuffer, conn->sendBufferSize,
+                                     conn->sendHead, conn->sendCount,
+                                     segment, toSend);
+        if (n == 0)
+            return;
 
         const QC::u32 seq = conn->sendNext;
         const QC::u8 flags = TCPFlags::PSH | TCPFlags::ACK;
-        sendSegment(conn, flags, data, toSend);
-
-        // Track small payloads for retransmit.
-        // (We don't segment yet; this is just for simple clients.)
-        if (toSend > 0 && toSend <= 1460)
+        sendSegment(conn, flags, segment, n);
+        conn->txInFlightData = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(n));
+        if (conn->txInFlightData)
         {
-            conn->txInFlightData = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(toSend));
-            if (conn->txInFlightData)
-            {
-                memcpy(conn->txInFlightData, data, toSend);
-                conn->txInFlightSeq = seq;
-                conn->txInFlightLen = static_cast<QC::u16>(toSend);
-                conn->txInFlightFlags = flags;
-                conn->txInFlightLastTxMs = m_nowMs;
-                conn->txInFlightRtoMs = 500;
-                conn->txInFlightRetries = 0;
-            }
+            memcpy(conn->txInFlightData, segment, n);
+            conn->txInFlightSeq = seq;
+            conn->txInFlightLen = static_cast<QC::u16>(n);
+            conn->txInFlightFlags = flags;
+            conn->txInFlightLastTxMs = m_nowMs;
+            conn->txInFlightRtoMs = 500;
+            conn->txInFlightRetries = 0;
         }
-
-        conn->sendNext += static_cast<QC::u32>(toSend);
-
-        return static_cast<QC::isize>(toSend);
+        conn->sendNext += static_cast<QC::u32>(n);
     }
 
     QC::isize TCP::receive(TCPConnection *conn, void *buffer, QC::usize length)
@@ -962,6 +976,7 @@ namespace QNet
                 conn->sendUnacked = ackNum;
                 conn->sendWindow = ntohs(header->window);
                 onAckAdvance(conn, ackNum);
+                flushSendQueue(conn);
             }
 
             bool shouldAck = false;

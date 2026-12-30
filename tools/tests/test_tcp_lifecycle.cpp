@@ -294,13 +294,38 @@ static void testSegmentation()
 
     std::string data(3000, 'x');
     g_sent.clear();
-    assert(g_tcp.send(conn, data.data(), data.size()) == 1460);
+    assert(g_tcp.send(conn, data.data(), data.size()) == 3000);
     assert(g_sent.size() == 1 && g_sent.back().data.size() == 1460);
-    assert(g_tcp.send(conn, data.data(), data.size()) == 0);
+    assert(g_tcp.send(conn, data.data(), data.size()) == 3000);
+    assert(conn->sendCount == 4540);
 
     deliver(80, port, ACK, 501, initial + 1460);
-    assert(g_tcp.send(conn, data.data(), data.size()) == 1460);
+    assert(g_sent.size() >= 2);
     assert(g_sent.back().data.size() == 1460);
+
+    g_tcp.drop(conn);
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
+static void testSendQueue()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    TCPConnection *conn = g_tcp.connect(peerAddress(), 80);
+    const QC::u16 port = conn->localPort;
+    const QC::u32 initial = conn->sendNext;
+
+    deliver(80, port, SYN | ACK, 500, initial);
+    assert(conn->state == TCPState::Established);
+
+    std::string fill(8192, 'q');
+    assert(g_tcp.send(conn, fill.data(), fill.size()) == 8192);
+    assert(conn->txInFlightLen == 1460);
+    assert(conn->sendCount == 6732);
+    assert(g_tcp.send(conn, fill.data(), fill.size()) == 1460);
+    assert(conn->sendCount == 8192);
+    char extra = 'z';
+    assert(g_tcp.send(conn, &extra, 1) == 0);
 
     g_tcp.drop(conn);
     g_tcp.close(listener);
@@ -391,6 +416,7 @@ static void testCorruptAndForgedSegments()
 
 int main()
 {
+    testSendQueue();
     testSegmentation();
     testReceiveWindow();
     testCorruptAndForgedSegments();
