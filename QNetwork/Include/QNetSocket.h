@@ -72,6 +72,7 @@ namespace QNet
         bool isListening() const { return m_listening; }
         bool receiveTruncated() const { return m_receiveTruncated; }
         void clearReceiveTruncated() { m_receiveTruncated = false; }
+        SocketAddress receivedSource() const { return m_receivedSource; }
         SocketType type() const { return m_type; }
 
         // Address info
@@ -84,6 +85,7 @@ namespace QNet
         bool m_connected;
         bool m_listening;
         bool m_receiveTruncated = false;
+        SocketAddress m_receivedSource{};
 
         SocketAddress m_localAddr;
         SocketAddress m_remoteAddr;

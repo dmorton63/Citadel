@@ -165,8 +165,10 @@ namespace QNet
         case SocketType::Datagram:
         {
             bool truncated = false;
-            const QC::isize count = recvFrom(nullptr, buffer, length, &truncated);
+            SocketAddress source{};
+            const QC::isize count = recvFrom(&source, buffer, length, &truncated);
             m_receiveTruncated = truncated;
+            m_receivedSource = source;
             return count;
         }
 

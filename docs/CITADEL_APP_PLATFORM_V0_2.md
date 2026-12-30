@@ -240,6 +240,9 @@ Each UDP binding queues at most 32 unread datagrams and drops later arrivals.
 traffic is accepted only within 30 seconds of activity on an outbound flow.
 `UDP::receive` and `QNet::Socket::recvFrom` report truncation through an optional
 boolean flag. Process socket views expose the same flag after a datagram read.
+`QNet::Socket::recv` also records the latest UDP source address for process
+socket views. Closing a socket unbinds UDP or closes TCP, and owner cleanup
+removes every remaining handle for that PID.
 
 A TCP listener stays in Listen and creates one connection per SYN, holding at
 most 8 that have not yet been accepted. `TCP::close` hands the connection back

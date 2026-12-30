@@ -38,6 +38,7 @@ int main()
     assert(sent == 1);
     assert(net.close(8, streamHandle) == QC::Status::InvalidParam);
     assert(net.close(7, streamHandle) == QC::Status::Success);
+    assert(net.close(7, streamHandle) == QC::Status::NotFound);
 
     assert(net.closeForOwner(8) == QC::Status::Success);
     assert(net.closeForOwner(8) == QC::Status::NotFound);

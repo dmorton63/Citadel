@@ -226,6 +226,7 @@ namespace QK::App
             out.type = slot.type != QNet::SocketType::Raw ? slot.type : QNet::SocketType::Raw;
             out.used = true;
             out.receiveTruncated = slot.socket ? slot.socket->receiveTruncated() : false;
+            out.receivedSource = slot.socket ? slot.socket->receivedSource() : QNet::SocketAddress{};
             return true;
         }
         return false;

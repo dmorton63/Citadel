@@ -12,6 +12,7 @@ namespace QK::App
         QNet::SocketType type = QNet::SocketType::Raw;
         bool used = false;
         bool receiveTruncated = false;
+        QNet::SocketAddress receivedSource{};
     };
 
     class NetManager
