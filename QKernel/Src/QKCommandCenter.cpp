@@ -8103,6 +8103,113 @@ namespace QK::CmdCenter
             return true;
         }
 
+        // Echoes the first data of up to `count` clients, then stops listening.
+        static bool cmdTcpListen(const char *args, const QC::Cmd::Context &ctx, void *)
+        {
+            static constexpr const char *kUsage =
+                "tcplisten: usage: tcplisten <port> [timeout_ms 100..60000] [count 1..8]";
+            QNet::Stack::instance().initialize();
+
+            const char *p = args ? skipSpaces(args) : "";
+            QC::u32 values[3] = {0, 10000, 1};
+            QC::usize given = 0;
+            while (*p)
+            {
+                if (given == 3 || !parseU32(p, values[given]))
+                {
+                    ctx.writeLine(kUsage);
+                    return true;
+                }
+                ++given;
+                while (*p && !isSpace(*p))
+                    ++p;
+                p = skipSpaces(p);
+            }
+
+            const QC::u32 port = values[0];
+            const QC::u32 timeoutMs = values[1];
+            const QC::u32 count = values[2];
+            if (port == 0 || port > 65535 || timeoutMs < 100 || timeoutMs > 60000 ||
+                count == 0 || count > QNet::TCP::MaxPendingPerListener)
+            {
+                ctx.writeLine(kUsage);
+                return true;
+            }
+
+            if (!QK::Time::available() || !QK::System::pumpAvailable())
+            {
+                ctx.writeLine("tcplisten: unavailable (no time/pump)");
+                return true;
+            }
+
+            auto *tcp = QNet::Stack::instance().tcp();
+            QNet::TCPConnection *listener = tcp ? tcp->listen(static_cast<QC::u16>(port)) : nullptr;
+            if (!listener)
+            {
+                ctx.writeLine("tcplisten: listen failed");
+                return true;
+            }
+            ctx.writeLine("tcplisten: listening");
+
+            QNet::TCPConnection *clients[QNet::TCP::MaxPendingPerListener] = {};
+            QC::u32 accepted = 0;
+            QC::u32 served = 0;
+            const QC::u64 deadlineMs = QK::Time::milliseconds() + static_cast<QC::u64>(timeoutMs);
+            while (served < count && QK::Time::milliseconds() < deadlineMs)
+            {
+                QK::System::pump();
+                if (accepted < count)
+                {
+                    if (QNet::TCPConnection *conn = tcp->accept(listener))
+                        clients[accepted++] = conn;
+                }
+
+                for (QC::u32 i = 0; i < accepted; ++i)
+                {
+                    QNet::TCPConnection *conn = clients[i];
+                    if (!conn)
+                        continue;
+
+                    char line[] = "tcplisten: received                                                                ";
+                    static constexpr QC::usize kPrefix = sizeof("tcplisten: received ") - 1;
+                    char *data = line + kPrefix;
+                    const QC::isize n = tcp->receive(conn, data, sizeof(line) - kPrefix - 1);
+                    if (n == 0 && conn->state == QNet::TCPState::Established)
+                        continue;
+
+                    if (n > 0)
+                    {
+                        (void)tcp->send(conn, data, static_cast<QC::usize>(n));
+                        for (QC::isize c = 0; c < n; ++c)
+                        {
+                            if (data[c] < 0x20 || data[c] > 0x7E)
+                                data[c] = '.';
+                        }
+                        data[n] = '\0';
+                        ctx.writeLine(line);
+                    }
+
+                    tcp->close(conn);
+                    clients[i] = nullptr;
+                    ++served;
+                }
+                QK::Time::sleep(10);
+            }
+
+            ctx.writeLine(served == count ? "tcplisten: done" : "tcplisten: timeout");
+            for (QC::u32 i = 0; i < accepted; ++i)
+                tcp->close(clients[i]);
+            tcp->close(listener);
+
+            const QC::u64 closeDeadlineMs = QK::Time::milliseconds() + 500;
+            while (QK::Time::milliseconds() < closeDeadlineMs)
+            {
+                QK::System::pump();
+                QK::Time::sleep(10);
+            }
+            return true;
+        }
+
         static bool cmdTcpDrop(const char *args, const QC::Cmd::Context &ctx, void *)
         {
             QNet::Stack::instance().initialize();
@@ -11078,6 +11185,7 @@ namespace QK::CmdCenter
         (void)reg.registerCommandExAccess("nslookup", QC::Cmd::AccessLevel::User, &cmdNslookup, nullptr, "Resolve DNS A record (nslookup <name> [timeout_ms])");
         (void)reg.registerCommandExAccess("tcpconnect", QC::Cmd::AccessLevel::User, &cmdTcpConnect, nullptr, "Test TCP connect (tcpconnect <ip|host> <port> [timeout_ms])");
         (void)reg.registerCommandExAccess("httpget", QC::Cmd::AccessLevel::User, &cmdHttpGet, nullptr, "Minimal HTTP GET over TCP (httpget <host> <path> [timeout_ms])");
+        (void)reg.registerCommandExAccess("tcplisten", QC::Cmd::AccessLevel::User, &cmdTcpListen, nullptr, "Echo test TCP listener (tcplisten <port> [timeout_ms] [count])");
         (void)reg.registerCommandExAccess("tcpdrop", QC::Cmd::AccessLevel::Admin, &cmdTcpDrop, nullptr, "Drop TCP connection by local port (tcpdrop <local_port>)");
         (void)reg.registerCommandExAccess("ports", QC::Cmd::AccessLevel::Admin, &cmdPorts, nullptr, "Port manager tools (ports list|audit|ratelimit|close-unused)");
         (void)reg.registerCommandExAccess("tcplog", QC::Cmd::AccessLevel::User, &cmdTcpLog, nullptr, "Dump recent TCP TX/RX events (tcplog)");
@@ -11171,7 +11279,8 @@ namespace QK::CmdCenter
                 tokenEq(line, "recover") ||
                 tokenEq(line, "setmode") ||
                 tokenEq(line, "ports") ||
-                tokenEq(line, "tcpdrop"))
+                tokenEq(line, "tcpdrop") ||
+                tokenEq(line, "tcplisten"))
             {
                 QC::Cmd::Context denied = ctx;
                 denied.callerAccess = packet.callerAccess;

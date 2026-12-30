@@ -8,6 +8,7 @@ DNS are all answered here: no root, host resolver or internet access needed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import socket
 import struct
 import subprocess
@@ -173,31 +174,18 @@ def free_udp_port() -> int:
         return probe.getsockname()[1]
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iso", type=Path, default=DEFAULT_ISO)
-    parser.add_argument("--timeout", type=float, default=90)
-    args = parser.parse_args()
-
-    if not args.iso.is_file():
-        print(f"FAIL: ISO not found: {args.iso}", file=sys.stderr)
-        return 2
-    if not smoke.SHARED_DIR.is_dir():
-        print(f"FAIL: shared directory not found: {smoke.SHARED_DIR}", file=sys.stderr)
-        return 2
-
-    serial_path = BUILD_DIR / "dns-qemu.serial.log"
+@contextlib.contextmanager
+def guest(peer: Peer, iso: Path, serial_path: Path, timeout: float):
+    """Boot the terminal with its NIC wired to `peer` and take a DHCP lease."""
     serial_path.unlink(missing_ok=True)
-    peer = Peer()
     peer.start()
-
-    with tempfile.TemporaryDirectory(prefix="citadel-dns-qmp-") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="citadel-peer-qmp-") as temp_dir:
         qmp_path = Path(temp_dir) / "qmp.sock"
         process: subprocess.Popen | None = None
         client: smoke.QmpClient | None = None
         try:
             command = smoke.qemu_arguments(
-                smoke.qemu_binary("qemu-system-x86_64"), args.iso.resolve(), 1,
+                smoke.qemu_binary("qemu-system-x86_64"), iso.resolve(), 1,
                 qmp_path, serial_path, False, None, False, True, "tpm-crb",
                 "bios", None, True,
             )
@@ -211,7 +199,7 @@ def main() -> int:
             wait_for_text(
                 serial_path,
                 ("Entering console-only startup path", "=== TERMINAL MODE ==="),
-                args.timeout,
+                timeout,
             )
             time.sleep(5)
 
@@ -219,35 +207,11 @@ def main() -> int:
             result = wait_for_text(
                 serial_path,
                 ("ip: dhcp: lease applied", "ip: dhcp: timeout"),
-                args.timeout,
+                timeout,
             )
             if result == "ip: dhcp: timeout":
                 raise RuntimeError("DHCP lease was not applied")
-
-            failures = 0
-            for name, timeout_ms, expected, queries in CASES:
-                time.sleep(1)
-                offset = len(serial_path.read_text(encoding="utf-8", errors="replace"))
-                type_slow(client, f"nslookup {name} {timeout_ms}")
-                wait_for_text(serial_path, ("nslookup: ",), args.timeout, offset)
-                time.sleep(0.5)
-                output = serial_path.read_text(encoding="utf-8", errors="replace")[offset:]
-                actual = output.split("nslookup: ", 1)[1].splitlines()[0].strip()
-                sent = peer.queries.get(name, 0)
-                passed = actual == expected and sent == queries
-                failures += not passed
-                print(f"{'PASS' if passed else 'FAIL'}: {name}: {actual!r}, {sent} queries"
-                      + ("" if passed else f" (expected {expected!r}, {queries})"))
-            if peer.error:
-                raise RuntimeError(f"network peer failed: {peer.error!r}")
-            return 1 if failures else 0
-        except (OSError, RuntimeError, TimeoutError, ValueError) as error:
-            detail = ""
-            if serial_path.is_file():
-                text = serial_path.read_text(encoding="utf-8", errors="replace")
-                detail = "\n" + "\n".join(text.splitlines()[-80:])
-            print(f"FAIL: {error} (peer error: {peer.error!r}){detail}", file=sys.stderr)
-            return 1
+            yield client
         finally:
             if client is not None:
                 try:
@@ -261,6 +225,59 @@ def main() -> int:
                     process.kill()
                     process.wait()
             peer.socket.close()
+
+
+def run_smoke(peer: Peer, name: str, description: str, body) -> int:
+    """Run `body(client, serial_path, timeout)` in a guest; it returns failures."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--iso", type=Path, default=DEFAULT_ISO)
+    parser.add_argument("--timeout", type=float, default=90)
+    args = parser.parse_args()
+
+    if not args.iso.is_file():
+        print(f"FAIL: ISO not found: {args.iso}", file=sys.stderr)
+        return 2
+    if not smoke.SHARED_DIR.is_dir():
+        print(f"FAIL: shared directory not found: {smoke.SHARED_DIR}", file=sys.stderr)
+        return 2
+
+    serial_path = BUILD_DIR / f"{name}-qemu.serial.log"
+    try:
+        with guest(peer, args.iso, serial_path, args.timeout) as client:
+            failures = body(client, serial_path, args.timeout)
+            if peer.error:
+                raise RuntimeError(f"network peer failed: {peer.error!r}")
+        return 1 if failures else 0
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        detail = ""
+        if serial_path.is_file():
+            text = serial_path.read_text(encoding="utf-8", errors="replace")
+            detail = "\n" + "\n".join(text.splitlines()[-80:])
+        print(f"FAIL: {error} (peer error: {peer.error!r}){detail}", file=sys.stderr)
+        return 1
+
+
+def main() -> int:
+    peer = Peer()
+
+    def body(client, serial_path: Path, timeout: float) -> int:
+        failures = 0
+        for name, timeout_ms, expected, queries in CASES:
+            time.sleep(1)
+            offset = len(serial_path.read_text(encoding="utf-8", errors="replace"))
+            type_slow(client, f"nslookup {name} {timeout_ms}")
+            wait_for_text(serial_path, ("nslookup: ",), timeout, offset)
+            time.sleep(0.5)
+            output = serial_path.read_text(encoding="utf-8", errors="replace")[offset:]
+            actual = output.split("nslookup: ", 1)[1].splitlines()[0].strip()
+            sent = peer.queries.get(name, 0)
+            passed = actual == expected and sent == queries
+            failures += not passed
+            print(f"{'PASS' if passed else 'FAIL'}: {name}: {actual!r}, {sent} queries"
+                  + ("" if passed else f" (expected {expected!r}, {queries})"))
+        return failures
+
+    return run_smoke(peer, "dns", __doc__, body)
 
 
 if __name__ == "__main__":
