@@ -232,6 +232,20 @@ target_include_directories(test_dns_client PRIVATE
 )
 add_test(NAME dns_client COMMAND test_dns_client)
 
+add_executable(test_tcp_lifecycle
+    tools/tests/test_tcp_lifecycle.cpp
+    QNetwork/Src/QNetTCP.cpp
+    QCCore/Src/QCString.cpp
+)
+target_include_directories(test_tcp_lifecycle PRIVATE
+    QCCore/Include
+    QNetwork/Include
+    QKMemory/Include
+    QKernel/Include
+    QEvent/Include
+)
+add_test(NAME tcp_lifecycle COMMAND test_tcp_lifecycle)
+
 add_executable(test_udp_dhcp_session
     tools/tests/test_udp_dhcp_session.cpp
 )

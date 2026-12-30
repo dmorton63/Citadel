@@ -111,34 +111,22 @@ namespace QNet
         if (!m_listening || m_type != SocketType::Stream)
             return nullptr;
 
-        // In a real implementation, we'd wait for incoming connection
-        // and return a new socket for the connection.
-        // For now, this is a placeholder.
+        TCPConnection *conn = Stack::instance().tcp()->accept(m_tcpConn);
+        if (!conn)
+            return nullptr;
 
-        // Check if we have a pending connection
-        if (m_tcpConn && m_tcpConn->state == TCPState::Established)
-        {
-            auto *newSocket = new Socket(SocketType::Stream);
-            newSocket->m_tcpConn = m_tcpConn;
-            newSocket->m_connected = true;
-            newSocket->m_bound = true;
-            newSocket->m_localAddr = m_localAddr;
-            newSocket->m_remoteAddr.address = m_tcpConn->remoteAddr;
-            newSocket->m_remoteAddr.port = m_tcpConn->remotePort;
+        auto *newSocket = new Socket(SocketType::Stream);
+        newSocket->m_tcpConn = conn;
+        newSocket->m_connected = true;
+        newSocket->m_bound = true;
+        newSocket->m_localAddr = m_localAddr;
+        newSocket->m_remoteAddr.address = conn->remoteAddr;
+        newSocket->m_remoteAddr.port = conn->remotePort;
 
-            if (clientAddr)
-            {
-                clientAddr->address = m_tcpConn->remoteAddr;
-                clientAddr->port = m_tcpConn->remotePort;
-            }
+        if (clientAddr)
+            *clientAddr = newSocket->m_remoteAddr;
 
-            // Create new listening socket
-            m_tcpConn = Stack::instance().tcp()->listen(m_localAddr.port);
-
-            return newSocket;
-        }
-
-        return nullptr;
+        return newSocket;
     }
 
     QC::isize Socket::send(const void *data, QC::usize length)

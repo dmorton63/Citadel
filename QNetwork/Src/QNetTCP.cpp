@@ -26,44 +26,6 @@ namespace QNet
             proc.state = QK::Runtime::ProcessState::Running;
             return regs.createProcess(proc) == kInternalNetworkOwnerPid;
         }
-
-        static void appendU16Dec(char *dst, QC::usize cap, QC::u16 value)
-        {
-            if (!dst || cap == 0)
-                return;
-            QC::usize len = QC::String::strlen(dst);
-            if (len >= cap - 1)
-                return;
-
-            char rev[6];
-            QC::usize n = 0;
-            QC::u32 v = value;
-            if (v == 0)
-                rev[n++] = '0';
-            else
-            {
-                while (v && n < sizeof(rev))
-                {
-                    rev[n++] = static_cast<char>('0' + (v % 10));
-                    v /= 10;
-                }
-            }
-
-            while (n > 0 && len + 1 < cap)
-                dst[len++] = rev[--n];
-            dst[len] = '\0';
-        }
-
-        static bool validateOpenToken(QC::u16 port, QC::u32 ownerPid)
-        {
-            if (port == 0 || ownerPid == 0)
-                return false;
-            char scope[16];
-            QC::String::memset(scope, 0, sizeof(scope));
-            QC::String::strncpy(scope, "TCP:", sizeof(scope) - 1);
-            appendU16Dec(scope, sizeof(scope), port);
-            return QC::String::strcmp(scope, "TCP:0") != 0;
-        }
     }
 
     static inline QC::u32 mix32(QC::u32 x)
@@ -202,14 +164,7 @@ namespace QNet
         for (QC::usize i = 0; i < MAX_CONNECTIONS; i++)
         {
             if (m_connections[i])
-            {
-                (void)Stack::instance().closeManagedPort(Protocol::TCP, m_connections[i]->localPort);
-                if (m_connections[i]->sendBuffer)
-                    QK::Memory::Heap::instance().free(m_connections[i]->sendBuffer);
-                if (m_connections[i]->recvBuffer)
-                    QK::Memory::Heap::instance().free(m_connections[i]->recvBuffer);
-                QK::Memory::Heap::instance().free(m_connections[i]);
-            }
+                destroy(i);
         }
     }
 
@@ -228,7 +183,7 @@ namespace QNet
     {
         m_nowMs = nowMs;
 
-        // Minimal connect retransmit logic (SYN only).
+        // SYN and SYN|ACK retransmits.
         // This significantly improves reachability to hosts that drop the first SYN.
         constexpr QC::u8 kMaxSynRetries = 6;
         for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
@@ -236,7 +191,8 @@ namespace QNet
             TCPConnection *conn = m_connections[i];
             if (!conn)
                 continue;
-            if (conn->state != TCPState::SynSent)
+            const bool synSent = conn->state == TCPState::SynSent;
+            if (!synSent && conn->state != TCPState::SynReceived)
                 continue;
 
             if (conn->synLastTxMs == 0)
@@ -257,8 +213,11 @@ namespace QNet
                 continue;
             }
 
-            // Retransmit SYN using the original ISS.
-            sendSegment(conn, TCPFlags::SYN, nullptr, 0, conn->iss, 0);
+            // Retransmit using the original ISS.
+            if (synSent)
+                sendSegment(conn, TCPFlags::SYN, nullptr, 0, conn->iss, 0);
+            else
+                sendSegment(conn, TCPFlags::SYN | TCPFlags::ACK, nullptr, 0, conn->iss, conn->recvNext);
             conn->synRetries++;
             conn->synLastTxMs = nowMs;
             conn->synRtoMs = (rto < 4000) ? (rto * 2) : 4000;
@@ -273,7 +232,7 @@ namespace QNet
                 continue;
             if (conn->txInFlightLen == 0 || !conn->txInFlightData)
                 continue;
-            if (conn->state != TCPState::Established && conn->state != TCPState::CloseWait && conn->state != TCPState::FinWait1 && conn->state != TCPState::FinWait2)
+            if (conn->state != TCPState::Established && conn->state != TCPState::CloseWait && conn->state != TCPState::FinWait1 && conn->state != TCPState::FinWait2 && conn->state != TCPState::Closing && conn->state != TCPState::LastAck)
                 continue;
 
             if (conn->txInFlightLastTxMs == 0)
@@ -304,6 +263,21 @@ namespace QNet
             conn->txInFlightRetries++;
             conn->txInFlightLastTxMs = nowMs;
             conn->txInFlightRtoMs = (rto < 4000) ? (rto * 2) : 4000;
+        }
+
+        // Free connections nobody can reach any more.
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+        {
+            TCPConnection *conn = m_connections[i];
+            if (!conn)
+                continue;
+            if (conn->released && conn->releasedAtMs == 0)
+                conn->releasedAtMs = nowMs;
+
+            const bool closed = conn->state == TCPState::Closed;
+            if ((conn->pendingAccept && closed) ||
+                (conn->released && (closed || nowMs - conn->releasedAtMs >= ReleaseTimeoutMs)))
+                destroy(i);
         }
     }
 
@@ -418,109 +392,123 @@ namespace QNet
         return dropped;
     }
 
-    TCPConnection *TCP::connect(IPv4Address remoteAddr, QC::u16 remotePort)
+    QC::usize TCP::indexOf(const TCPConnection *conn) const
+    {
+        // Compares pointers only, so a stale `conn` is never dereferenced.
+        for (QC::usize i = 0; conn && i < MAX_CONNECTIONS; ++i)
+        {
+            if (m_connections[i] == conn)
+                return i;
+        }
+        return MAX_CONNECTIONS;
+    }
+
+    TCPConnection *TCP::createConnection(QC::u16 localPort)
     {
         static constexpr QC::u32 kInternalNetworkOwnerPid = 1;
         auto &regs = QK::Runtime::Registries::instance();
-        if (!ensureInternalNetworkOwner(regs))
+        if (localPort == 0 || !ensureInternalNetworkOwner(regs))
             return nullptr;
 
-        // Find free slot
-        QC::usize slot = MAX_CONNECTIONS;
-        for (QC::usize i = 0; i < MAX_CONNECTIONS; i++)
-        {
-            if (!m_connections[i])
-            {
-                slot = i;
-                break;
-            }
-        }
+        QC::usize slot = 0;
+        while (slot < MAX_CONNECTIONS && m_connections[slot])
+            ++slot;
         if (slot == MAX_CONNECTIONS)
             return nullptr;
 
-        // Create connection
-        auto *conn = static_cast<TCPConnection *>(QK::Memory::Heap::instance().allocate(sizeof(TCPConnection)));
+        auto &heap = QK::Memory::Heap::instance();
+        auto *conn = static_cast<TCPConnection *>(heap.allocate(sizeof(TCPConnection)));
         if (!conn)
             return nullptr;
-
         memset(conn, 0, sizeof(TCPConnection));
-        conn->localAddr = Stack::instance().ip()->address();
-        conn->localPort = allocatePort();
-        conn->remoteAddr = remoteAddr;
-        conn->remotePort = remotePort;
-        conn->state = TCPState::SynSent;
 
-        // Allocate buffers
-        conn->sendBuffer = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(DEFAULT_SEND_BUFFER));
+        conn->sendBuffer = static_cast<QC::u8 *>(heap.allocate(DEFAULT_SEND_BUFFER));
         conn->sendBufferSize = DEFAULT_SEND_BUFFER;
-        conn->recvBuffer = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(DEFAULT_RECV_BUFFER));
+        conn->recvBuffer = static_cast<QC::u8 *>(heap.allocate(DEFAULT_RECV_BUFFER));
         conn->recvBufferSize = DEFAULT_RECV_BUFFER;
 
-        if (!conn->sendBuffer || !conn->recvBuffer)
+        // A port is shared by a listener and the connections it spawned.
+        if (!conn->sendBuffer || !conn->recvBuffer ||
+            (!Stack::instance().isManagedPortOpen(Protocol::TCP, localPort) &&
+             !Stack::instance().openManagedPort(Protocol::TCP, localPort, kInternalNetworkOwnerPid)))
         {
             if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
+                heap.free(conn->sendBuffer);
             if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
+                heap.free(conn->recvBuffer);
+            heap.free(conn);
             return nullptr;
         }
 
-        // Initialize sequence numbers (best-effort non-crypto ISN).
+        conn->localAddr = Stack::instance().ip()->address();
+        conn->localPort = localPort;
+        conn->sendWindow = DEFAULT_WINDOW;
+        conn->recvWindow = DEFAULT_WINDOW;
+        conn->synRtoMs = 250;
+
+        m_connections[slot] = conn;
+        return conn;
+    }
+
+    void TCP::destroy(QC::usize index)
+    {
+        TCPConnection *conn = m_connections[index];
+        m_connections[index] = nullptr;
+
+        bool portShared = false;
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+        {
+            if (m_connections[i] && m_connections[i]->localPort == conn->localPort)
+                portShared = true;
+        }
+        if (!portShared)
+            (void)Stack::instance().closeManagedPort(Protocol::TCP, conn->localPort);
+
+        clearInFlightTx(conn);
+        if (conn->sendBuffer)
+            QK::Memory::Heap::instance().free(conn->sendBuffer);
+        if (conn->recvBuffer)
+            QK::Memory::Heap::instance().free(conn->recvBuffer);
+        QK::Memory::Heap::instance().free(conn);
+    }
+
+    QC::u32 TCP::makeIsn(const TCPConnection &conn)
+    {
+        // Best-effort non-crypto ISN.
         // Note: commands often call Stack::initialize(), so avoid a fixed first ISN.
         QC::u32 isn = m_isnSeed;
         isn ^= static_cast<QC::u32>(m_nowMs);
         isn ^= static_cast<QC::u32>(m_nowMs >> 32);
-        isn ^= remoteAddr.value;
-        isn ^= (static_cast<QC::u32>(conn->localPort) << 16) ^ static_cast<QC::u32>(remotePort);
+        isn ^= conn.remoteAddr.value;
+        isn ^= (static_cast<QC::u32>(conn.localPort) << 16) ^ static_cast<QC::u32>(conn.remotePort);
         isn = mix32(isn);
         if (isn == 0)
             isn = 1;
-        conn->iss = isn;
         m_isnSeed = isn + 0x01000001u;
+        return isn;
+    }
+
+    TCPConnection *TCP::connect(IPv4Address remoteAddr, QC::u16 remotePort)
+    {
+        // Skip ports still held by a listener or a closing connection.
+        QC::u16 localPort = 0;
+        for (QC::usize tries = 0; tries < MAX_CONNECTIONS + 1 && localPort == 0; ++tries)
+        {
+            const QC::u16 candidate = allocatePort();
+            if (!Stack::instance().isManagedPortOpen(Protocol::TCP, candidate))
+                localPort = candidate;
+        }
+
+        TCPConnection *conn = createConnection(localPort);
+        if (!conn)
+            return nullptr;
+
+        conn->remoteAddr = remoteAddr;
+        conn->remotePort = remotePort;
+        conn->state = TCPState::SynSent;
+        conn->iss = makeIsn(*conn);
         conn->sendUnacked = conn->iss;
         conn->sendNext = conn->iss;
-        conn->sendWindow = DEFAULT_WINDOW;
-        conn->recvNext = 0;
-        conn->recvWindow = DEFAULT_WINDOW;
-
-        conn->synLastTxMs = 0;
-        conn->synRtoMs = 250;
-        conn->synRetries = 0;
-
-        conn->recvHead = 0;
-        conn->recvTail = 0;
-        conn->recvCount = 0;
-
-        conn->txInFlightData = nullptr;
-        conn->txInFlightSeq = 0;
-        conn->txInFlightLen = 0;
-        conn->txInFlightFlags = 0;
-        conn->txInFlightLastTxMs = 0;
-        conn->txInFlightRtoMs = 0;
-        conn->txInFlightRetries = 0;
-
-        if (!validateOpenToken(conn->localPort, kInternalNetworkOwnerPid))
-        {
-            if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
-            if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
-            return nullptr;
-        }
-
-        if (!Stack::instance().openManagedPort(Protocol::TCP, conn->localPort, kInternalNetworkOwnerPid))
-        {
-            if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
-            if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
-            return nullptr;
-        }
-
-        m_connections[slot] = conn;
 
         // Send SYN
         sendSegment(conn, TCPFlags::SYN, nullptr, 0);
@@ -529,99 +517,94 @@ namespace QNet
         return conn;
     }
 
+    TCPConnection *TCP::findListener(QC::u16 localPort)
+    {
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+        {
+            if (m_connections[i] && m_connections[i]->state == TCPState::Listen &&
+                m_connections[i]->localPort == localPort)
+                return m_connections[i];
+        }
+        return nullptr;
+    }
+
     TCPConnection *TCP::listen(QC::u16 port)
     {
-        static constexpr QC::u32 kInternalNetworkOwnerPid = 1;
-        auto &regs = QK::Runtime::Registries::instance();
-        if (!ensureInternalNetworkOwner(regs))
-            return nullptr;
-        if (Stack::instance().isManagedPortOpen(Protocol::TCP, port))
+        if (findListener(port))
             return nullptr;
 
-        // Find free slot
-        QC::usize slot = MAX_CONNECTIONS;
-        for (QC::usize i = 0; i < MAX_CONNECTIONS; i++)
+        TCPConnection *conn = createConnection(port);
+        if (conn)
+            conn->state = TCPState::Listen;
+        return conn;
+    }
+
+    void TCP::acceptSyn(IPv4Address source, const TCPHeader *header)
+    {
+        const QC::u8 control = header->flags & (TCPFlags::SYN | TCPFlags::ACK | TCPFlags::RST | TCPFlags::FIN);
+        const QC::u16 localPort = ntohs(header->destPort);
+        if (control != TCPFlags::SYN || !findListener(localPort))
+            return;
+
+        QC::usize pending = 0;
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
         {
-            if (!m_connections[i])
+            if (m_connections[i] && m_connections[i]->pendingAccept && m_connections[i]->localPort == localPort)
+                ++pending;
+        }
+        if (pending >= MaxPendingPerListener)
+            return;
+
+        TCPConnection *conn = createConnection(localPort);
+        if (!conn)
+            return;
+
+        conn->remoteAddr = source;
+        conn->remotePort = ntohs(header->sourcePort);
+        conn->state = TCPState::SynReceived;
+        conn->pendingAccept = true;
+        conn->recvNext = ntohl(header->seqNumber) + 1;
+        conn->iss = makeIsn(*conn);
+        conn->sendUnacked = conn->iss;
+        conn->sendNext = conn->iss;
+
+        sendSegment(conn, TCPFlags::SYN | TCPFlags::ACK, nullptr, 0);
+        conn->sendNext++;
+    }
+
+    TCPConnection *TCP::accept(TCPConnection *listener)
+    {
+        if (indexOf(listener) == MAX_CONNECTIONS || listener->state != TCPState::Listen)
+            return nullptr;
+
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+        {
+            TCPConnection *conn = m_connections[i];
+            if (conn && conn->pendingAccept && conn->localPort == listener->localPort &&
+                (conn->state == TCPState::Established || conn->state == TCPState::CloseWait))
             {
-                slot = i;
-                break;
+                conn->pendingAccept = false;
+                return conn;
             }
         }
-        if (slot == MAX_CONNECTIONS)
-            return nullptr;
-
-        // Create listening connection
-        auto *conn = static_cast<TCPConnection *>(QK::Memory::Heap::instance().allocate(sizeof(TCPConnection)));
-        if (!conn)
-            return nullptr;
-
-        memset(conn, 0, sizeof(TCPConnection));
-        conn->localAddr = Stack::instance().ip()->address();
-        conn->localPort = port;
-        conn->state = TCPState::Listen;
-
-        // Allocate buffers
-        conn->sendBuffer = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(DEFAULT_SEND_BUFFER));
-        conn->sendBufferSize = DEFAULT_SEND_BUFFER;
-        conn->recvBuffer = static_cast<QC::u8 *>(QK::Memory::Heap::instance().allocate(DEFAULT_RECV_BUFFER));
-        conn->recvBufferSize = DEFAULT_RECV_BUFFER;
-
-        if (!conn->sendBuffer || !conn->recvBuffer)
-        {
-            if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
-            if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
-            return nullptr;
-        }
-
-        conn->recvWindow = DEFAULT_WINDOW;
-
-        conn->recvHead = 0;
-        conn->recvTail = 0;
-        conn->recvCount = 0;
-
-        conn->txInFlightData = nullptr;
-        conn->txInFlightSeq = 0;
-        conn->txInFlightLen = 0;
-        conn->txInFlightFlags = 0;
-        conn->txInFlightLastTxMs = 0;
-        conn->txInFlightRtoMs = 0;
-        conn->txInFlightRetries = 0;
-
-        if (!validateOpenToken(conn->localPort, kInternalNetworkOwnerPid))
-        {
-            if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
-            if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
-            return nullptr;
-        }
-
-        if (!Stack::instance().openManagedPort(Protocol::TCP, conn->localPort, kInternalNetworkOwnerPid))
-        {
-            if (conn->sendBuffer)
-                QK::Memory::Heap::instance().free(conn->sendBuffer);
-            if (conn->recvBuffer)
-                QK::Memory::Heap::instance().free(conn->recvBuffer);
-            QK::Memory::Heap::instance().free(conn);
-            return nullptr;
-        }
-
-        m_connections[slot] = conn;
-
-        return conn;
+        return nullptr;
     }
 
     void TCP::drop(TCPConnection *conn)
     {
-        if (!conn)
+        const QC::usize index = indexOf(conn);
+        if (index == MAX_CONNECTIONS)
             return;
 
-        clearInFlightTx(conn);
+        if (conn->state == TCPState::Listen)
+        {
+            for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+            {
+                TCPConnection *child = m_connections[i];
+                if (child && child->pendingAccept && child->localPort == conn->localPort)
+                    drop(child);
+            }
+        }
 
         const bool havePeer = (conn->remoteAddr.value != 0 && conn->remotePort != 0);
         if (havePeer)
@@ -638,48 +621,26 @@ namespace QNet
             }
         }
 
-        conn->state = TCPState::Closed;
-
-        for (QC::usize i = 0; i < MAX_CONNECTIONS; i++)
-        {
-            if (m_connections[i] == conn)
-            {
-                bool stillUsed = false;
-                for (QC::usize j = 0; j < MAX_CONNECTIONS; ++j)
-                {
-                    if (j == i || !m_connections[j])
-                        continue;
-                    if (m_connections[j]->localPort == conn->localPort)
-                    {
-                        stillUsed = true;
-                        break;
-                    }
-                }
-                if (!stillUsed)
-                    (void)Stack::instance().closeManagedPort(Protocol::TCP, conn->localPort);
-                if (conn->sendBuffer)
-                    QK::Memory::Heap::instance().free(conn->sendBuffer);
-                if (conn->recvBuffer)
-                    QK::Memory::Heap::instance().free(conn->recvBuffer);
-                if (conn->txInFlightData)
-                    QK::Memory::Heap::instance().free(conn->txInFlightData);
-                QK::Memory::Heap::instance().free(conn);
-                m_connections[i] = nullptr;
-                break;
-            }
-        }
+        destroy(index);
     }
 
     void TCP::close(TCPConnection *conn)
     {
-        if (!conn)
+        const QC::usize index = indexOf(conn);
+        if (index == MAX_CONNECTIONS || conn->released)
             return;
+
+        conn->released = true;
 
         switch (conn->state)
         {
         case TCPState::Listen:
+            drop(conn);
+            break;
+
         case TCPState::SynSent:
-            conn->state = TCPState::Closed;
+        case TCPState::Closed:
+            destroy(index);
             break;
 
         case TCPState::SynReceived:
@@ -697,27 +658,6 @@ namespace QNet
 
         default:
             break;
-        }
-
-        // If closed, clean up
-        if (conn->state == TCPState::Closed)
-        {
-            clearInFlightTx(conn);
-            for (QC::usize i = 0; i < MAX_CONNECTIONS; i++)
-            {
-                if (m_connections[i] == conn)
-                {
-                    if (conn->sendBuffer)
-                        QK::Memory::Heap::instance().free(conn->sendBuffer);
-                    if (conn->recvBuffer)
-                        QK::Memory::Heap::instance().free(conn->recvBuffer);
-                    if (conn->txInFlightData)
-                        QK::Memory::Heap::instance().free(conn->txInFlightData);
-                    QK::Memory::Heap::instance().free(conn);
-                    m_connections[i] = nullptr;
-                    break;
-                }
-            }
         }
     }
 
@@ -792,16 +732,6 @@ namespace QNet
         const QC::u32 seqNum = ntohl(header->seqNumber);
         const QC::u32 ackNum = ntohl(header->ackNumber);
 
-        // Find matching connection
-        TCPConnection *conn = findConnection(source, srcPort, destPort);
-
-        if (!conn)
-        {
-            // Port Manager stage 2 session gate:
-            // only accept inbound TCP packets for known Citadel-initiated sessions.
-            return;
-        }
-
         // Get data offset
         QC::u8 dataOffset = (header->dataOffset >> 4) & 0x0F;
         QC::usize headerLen = dataOffset * 4;
@@ -812,10 +742,21 @@ namespace QNet
         const void *payload = static_cast<const QC::u8 *>(data) + headerLen;
         QC::usize payloadLen = length - headerLen;
 
+        // Find matching connection
+        TCPConnection *conn = findConnection(source, srcPort, destPort);
+
+        // Port Manager stage 2 session gate: inbound packets must belong to a
+        // known session, or be a SYN for a port Citadel is listening on.
+        if (!conn && !findListener(destPort))
+            return;
+
         pushEvent(TCPEvent::Dir::Rx, source, srcPort, destPort, header->flags, seqNum, ackNum,
                   static_cast<QC::u16>(payloadLen));
 
-        processSegment(conn, source, header, payload, payloadLen);
+        if (conn)
+            processSegment(conn, source, header, payload, payloadLen);
+        else
+            acceptSyn(source, header);
     }
 
     void TCP::sendSegment(TCPConnection *conn, QC::u8 flags,
@@ -893,25 +834,14 @@ namespace QNet
             return;
         }
 
+        // Only a segment acknowledging everything sent covers our FIN.
+        const bool allAcked = (flags & TCPFlags::ACK) && ackNum == conn->sendNext;
+        const QC::u32 afterFin = seqNum + static_cast<QC::u32>(length) + 1;
+
         switch (conn->state)
         {
-        case TCPState::Listen:
-            if (flags & TCPFlags::SYN)
-            {
-                conn->remoteAddr = sourceAddr;
-                conn->remotePort = ntohs(header->sourcePort);
-                conn->recvNext = seqNum + 1;
-                conn->sendUnacked = 2000;
-                conn->sendNext = 2000;
-
-                sendSegment(conn, TCPFlags::SYN | TCPFlags::ACK, nullptr, 0);
-                conn->sendNext++;
-                conn->state = TCPState::SynReceived;
-            }
-            break;
-
         case TCPState::SynSent:
-            if ((flags & (TCPFlags::SYN | TCPFlags::ACK)) == (TCPFlags::SYN | TCPFlags::ACK))
+            if ((flags & TCPFlags::SYN) && allAcked)
             {
                 conn->recvNext = seqNum + 1;
                 conn->sendUnacked = ackNum;
@@ -927,11 +857,17 @@ namespace QNet
             break;
 
         case TCPState::SynReceived:
-            if (flags & TCPFlags::ACK)
+            if (flags & TCPFlags::SYN)
+            {
+                // The peer retransmitted its SYN, so our reply was lost.
+                sendSegment(conn, TCPFlags::SYN | TCPFlags::ACK, nullptr, 0, conn->iss, conn->recvNext);
+            }
+            else if (allAcked)
             {
                 conn->sendUnacked = ackNum;
-                onAckAdvance(conn, ackNum);
                 conn->state = TCPState::Established;
+                // The same segment may already carry data or FIN.
+                processSegment(conn, sourceAddr, header, data, length);
             }
             break;
 
@@ -995,62 +931,50 @@ namespace QNet
                 conn->sendUnacked = ackNum;
                 onAckAdvance(conn, ackNum);
             }
+            if (flags & TCPFlags::FIN)
+                sendSegment(conn, TCPFlags::ACK, nullptr, 0);
             break;
 
         case TCPState::FinWait1:
-            if ((flags & TCPFlags::ACK) && (flags & TCPFlags::FIN))
-            {
-                conn->recvNext = seqNum + 1;
-                sendSegment(conn, TCPFlags::ACK, nullptr, 0);
-                conn->state = TCPState::TimeWait;
-            }
-            else if (flags & TCPFlags::ACK)
-            {
-                conn->sendUnacked = ackNum;
-                onAckAdvance(conn, ackNum);
-                conn->state = TCPState::FinWait2;
-            }
-            else if (flags & TCPFlags::FIN)
-            {
-                conn->recvNext = seqNum + 1;
-                sendSegment(conn, TCPFlags::ACK, nullptr, 0);
-                conn->state = TCPState::Closing;
-            }
-            break;
-
         case TCPState::FinWait2:
-            if (flags & TCPFlags::FIN)
-            {
-                conn->recvNext = seqNum + 1;
-                sendSegment(conn, TCPFlags::ACK, nullptr, 0);
-                conn->state = TCPState::TimeWait;
-            }
+        case TCPState::Closing:
+        case TCPState::LastAck:
+        case TCPState::TimeWait:
+        {
             if (flags & TCPFlags::ACK)
             {
                 conn->sendUnacked = ackNum;
                 onAckAdvance(conn, ackNum);
             }
-            break;
 
-        case TCPState::Closing:
-            if (flags & TCPFlags::ACK)
+            const bool fin = (flags & TCPFlags::FIN) != 0;
+            if (fin)
             {
+                // Also re-acknowledges a retransmitted FIN.
+                if (conn->state == TCPState::FinWait1 || conn->state == TCPState::FinWait2)
+                    conn->recvNext = afterFin;
+                sendSegment(conn, TCPFlags::ACK, nullptr, 0);
+            }
+
+            if (conn->state == TCPState::FinWait1)
+            {
+                if (fin)
+                    conn->state = allAcked ? TCPState::TimeWait : TCPState::Closing;
+                else if (allAcked)
+                    conn->state = TCPState::FinWait2;
+            }
+            else if (conn->state == TCPState::FinWait2 && fin)
                 conn->state = TCPState::TimeWait;
-            }
-            break;
-
-        case TCPState::LastAck:
-            if (flags & TCPFlags::ACK)
-            {
+            else if (conn->state == TCPState::Closing && allAcked)
+                conn->state = TCPState::TimeWait;
+            else if (conn->state == TCPState::LastAck && allAcked)
                 conn->state = TCPState::Closed;
-            }
+        }
             break;
 
         default:
             break;
         }
-
-        (void)data;
     }
 
     QC::u16 TCP::allocatePort()

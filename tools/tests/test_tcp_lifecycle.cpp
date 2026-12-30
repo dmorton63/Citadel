@@ -1,0 +1,253 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "QKMemHeap.h"
+#include "QKRuntimeRegistries.h"
+#include "QNetStack.h"
+#include "QNetTCP.h"
+
+// Stand-ins for the heap, port registry and IP layer under TCP.
+namespace
+{
+    struct Segment
+    {
+        QC::u8 flags;
+        QC::u32 seq;
+        QC::u32 ack;
+        std::string data;
+    };
+
+    std::vector<Segment> g_sent;
+    std::set<QC::u16> g_ports;
+    int g_allocations = 0;
+
+    QC::u32 swap32(QC::u32 v) { return __builtin_bswap32(v); }
+    QC::u16 swap16(QC::u16 v) { return __builtin_bswap16(v); }
+
+    template <typename T>
+    T &dummy()
+    {
+        alignas(T) static unsigned char storage[sizeof(T)];
+        return *reinterpret_cast<T *>(storage);
+    }
+}
+
+namespace QK
+{
+    namespace Memory
+    {
+        Heap &Heap::instance() { return dummy<Heap>(); }
+        void *Heap::allocate(QC::usize size)
+        {
+            ++g_allocations;
+            return std::malloc(size);
+        }
+        void Heap::free(void *ptr)
+        {
+            --g_allocations;
+            std::free(ptr);
+        }
+    }
+
+    namespace Runtime
+    {
+        Registries &Registries::instance() { return dummy<Registries>(); }
+        const ProcessRecord *Registries::findProcess(QC::u32) const { return nullptr; }
+        QC::u32 Registries::createProcess(const ProcessRecord &seed) { return seed.pid; }
+    }
+}
+
+namespace QNet
+{
+    Stack::Stack() : m_ethernet(nullptr), m_ip(&dummy<IP>()), m_tcp(nullptr), m_udp(nullptr) {}
+    Stack::~Stack() = default;
+    Stack &Stack::instance()
+    {
+        static Stack stack;
+        return stack;
+    }
+    bool Stack::openManagedPort(Protocol, QC::u16 port, QC::u32) { return g_ports.insert(port).second; }
+    bool Stack::closeManagedPort(Protocol, QC::u16 port) { return g_ports.erase(port) != 0; }
+    bool Stack::isManagedPortOpen(Protocol, QC::u16 port) const { return g_ports.count(port) != 0; }
+
+    void IP::sendPacket(IPv4Address, QC::u8, const void *payload, QC::usize length)
+    {
+        const auto *header = static_cast<const TCPHeader *>(payload);
+        const QC::usize headerLen = (header->dataOffset >> 4) * 4;
+        g_sent.push_back({header->flags, swap32(header->seqNumber), swap32(header->ackNumber),
+                          std::string(static_cast<const char *>(payload) + headerLen, length - headerLen)});
+    }
+}
+
+using namespace QNet;
+using namespace QNet::TCPFlags;
+
+static TCP g_tcp;
+
+static IPv4Address peerAddress()
+{
+    IPv4Address address{};
+    address.value = 0x0202000A;
+    return address;
+}
+
+static void deliver(QC::u16 peerPort, QC::u16 localPort, QC::u8 flags, QC::u32 seq, QC::u32 ack,
+                    const std::string &data = "")
+{
+    std::vector<QC::u8> packet(sizeof(TCPHeader) + data.size());
+    auto *header = reinterpret_cast<TCPHeader *>(packet.data());
+    header->sourcePort = swap16(peerPort);
+    header->destPort = swap16(localPort);
+    header->seqNumber = swap32(seq);
+    header->ackNumber = swap32(ack);
+    header->dataOffset = 5 << 4;
+    header->flags = flags;
+    std::memcpy(packet.data() + sizeof(TCPHeader), data.data(), data.size());
+    g_tcp.receivePacket(peerAddress(), packet.data(), packet.size());
+}
+
+static QC::usize connectionCount()
+{
+    static TCPConnectionView views[256];
+    return g_tcp.copyConnections(views, 256);
+}
+
+// Completes a handshake from `peerPort`; returns the server's next sequence.
+static QC::u32 handshake(QC::u16 peerPort)
+{
+    g_sent.clear();
+    deliver(peerPort, 80, SYN, 100, 0);
+    assert(g_sent.size() == 1 && g_sent[0].flags == (SYN | ACK) && g_sent[0].ack == 101);
+    const QC::u32 next = g_sent[0].seq + 1;
+    deliver(peerPort, 80, ACK, 101, next);
+    return next;
+}
+
+static void testListenAndAccept()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    assert(listener && !g_tcp.listen(80) && g_ports.count(80));
+
+    // Only a bare SYN opens a connection.
+    deliver(5000, 80, ACK, 101, 1);
+    deliver(5000, 81, SYN, 100, 0);
+    assert(connectionCount() == 1);
+
+    // Half-open: a wrong ACK number does not complete it, a repeated SYN is answered.
+    g_sent.clear();
+    deliver(5000, 80, SYN, 100, 0);
+    const QC::u32 iss = g_sent.at(0).seq;
+    deliver(5000, 80, ACK, 101, iss + 7);
+    deliver(5000, 80, SYN, 100, 0);
+    assert(!g_tcp.accept(listener));
+    assert(g_sent.size() == 2 && g_sent[1].flags == (SYN | ACK) && g_sent[1].seq == iss);
+
+    // The final ACK may carry data.
+    deliver(5000, 80, ACK | PSH, 101, iss + 1, "ping");
+    TCPConnection *first = g_tcp.accept(listener);
+    assert(first && !g_tcp.accept(listener) && first->remotePort == 5000);
+    char buffer[8] = {};
+    assert(g_tcp.receive(first, buffer, sizeof(buffer)) == 4 && std::string(buffer, 4) == "ping");
+
+    // A second client is served without re-listening.
+    const QC::u32 secondNext = handshake(5001);
+    TCPConnection *second = g_tcp.accept(listener);
+    assert(second && second != first && second->sendNext == secondNext);
+
+    // Closing the listener aborts unaccepted connections but not accepted ones.
+    handshake(5002);
+    g_sent.clear();
+    g_tcp.close(listener);
+    assert(g_sent.size() == 1 && (g_sent[0].flags & RST));
+    assert(connectionCount() == 2 && g_ports.count(80));
+
+    g_tcp.drop(first);
+    g_tcp.drop(second);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
+static void testBacklogAndReset()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    g_sent.clear();
+    for (QC::u16 port = 6000; port < 6000 + TCP::MaxPendingPerListener + 3; ++port)
+        deliver(port, 80, SYN, 100, 0);
+    assert(g_sent.size() == TCP::MaxPendingPerListener);
+
+    // A reset before accept() frees the slot.
+    deliver(6000, 80, RST, 101, 0);
+    g_tcp.poll(1000);
+    assert(connectionCount() == TCP::MaxPendingPerListener);
+
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
+static void testActiveCloseIsReaped()
+{
+    TCPConnection *conn = g_tcp.connect(peerAddress(), 80);
+    const QC::u16 port = conn->localPort;
+    const QC::u32 next = conn->sendNext;
+    deliver(80, port, SYN | ACK, 500, next + 1); // does not acknowledge our SYN
+    assert(conn->state == TCPState::SynSent);
+    deliver(80, port, SYN | ACK, 500, next);
+    assert(conn->state == TCPState::Established);
+
+    assert(g_tcp.send(conn, "data", 4) == 4);
+    g_tcp.close(conn);
+    // An ACK for the data alone does not acknowledge the FIN.
+    deliver(80, port, ACK, 501, next + 4);
+    assert(conn->state == TCPState::FinWait1);
+    deliver(80, port, ACK, 501, next + 5);
+    assert(conn->state == TCPState::FinWait2);
+
+    g_sent.clear();
+    deliver(80, port, FIN | ACK, 501, next + 5);
+    assert(conn->state == TCPState::TimeWait && g_sent.back().ack == 502);
+    deliver(80, port, FIN | ACK, 501, next + 5); // our ACK was lost
+    assert(g_sent.size() == 2 && g_sent.back().ack == 502);
+
+    g_tcp.poll(1000);
+    assert(connectionCount() == 1);
+    g_tcp.poll(1000 + TCP::ReleaseTimeoutMs);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
+static void testPassiveCloseIsReaped()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    const QC::u32 next = handshake(5000);
+    TCPConnection *conn = g_tcp.accept(listener);
+    deliver(5000, 80, FIN | ACK, 101, next);
+    assert(conn->state == TCPState::CloseWait);
+
+    g_tcp.close(conn);
+    g_tcp.close(conn); // a repeated close is ignored
+    deliver(5000, 80, ACK, 102, next);
+    assert(conn->state == TCPState::LastAck);
+    deliver(5000, 80, ACK, 102, next + 1);
+    g_tcp.poll(2000);
+    assert(connectionCount() == 1);
+    g_tcp.close(conn); // stale pointer: ignored
+
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
+int main()
+{
+    testListenAndAccept();
+    testBacklogAndReset();
+    testActiveCloseIsReaped();
+    testPassiveCloseIsReaped();
+    std::cout << "TCP listener and close lifecycle tests passed\n";
+    return 0;
+}

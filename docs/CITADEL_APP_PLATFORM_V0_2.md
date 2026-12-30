@@ -240,6 +240,12 @@ Each UDP binding queues at most 32 unread datagrams and drops later arrivals.
 traffic is accepted only within 30 seconds of activity on an outbound flow.
 `QNet::Socket::recvFrom` does not yet report truncation.
 
+A TCP listener stays in Listen and creates one connection per SYN, holding at
+most 8 that have not yet been accepted. `TCP::close` hands the connection back
+to TCP, which frees it when the FIN exchange ends or after 10 seconds; callers
+must not use the pointer afterwards. Unacknowledged FINs are not retransmitted.
+Inbound TCP is covered only by the `tcp_lifecycle` host test.
+
 Process-owned network socket handles are owner-bound: bind, connect, listen,
 send, recv, and close resolve the active PID together with the handle and reject
 cross-process use. Socket cleanup is included in process cancellation and reap.

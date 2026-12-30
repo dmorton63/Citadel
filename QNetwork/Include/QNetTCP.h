@@ -114,6 +114,12 @@ namespace QNet
         QC::u64 txInFlightLastTxMs;
         QC::u32 txInFlightRtoMs;
         QC::u8 txInFlightRetries;
+
+        // Set by close(): TCP owns the connection from then on and frees it.
+        bool released;
+        QC::u64 releasedAtMs;
+        // Spawned by a listener and not yet returned by accept().
+        bool pendingAccept;
     };
 
     // Diagnostics view for active connections.
@@ -167,8 +173,14 @@ namespace QNet
         QC::usize dropUnusedConnections();
 
         // Connection management
+        static constexpr QC::usize MaxPendingPerListener = 8;
+        static constexpr QC::u64 ReleaseTimeoutMs = 10000;
+
         TCPConnection *connect(IPv4Address remoteAddr, QC::u16 remotePort);
         TCPConnection *listen(QC::u16 port);
+        // Returns an established connection spawned by `listener`, or nullptr.
+        TCPConnection *accept(TCPConnection *listener);
+        // Gives up `conn`: the caller must not use the pointer afterwards.
         void close(TCPConnection *conn);
 
         // Forcefully frees a connection (diagnostics / early bring-up).
@@ -197,6 +209,12 @@ namespace QNet
                             const void *data, QC::usize length);
 
         QC::u16 allocatePort();
+        QC::usize indexOf(const TCPConnection *conn) const;
+        TCPConnection *createConnection(QC::u16 localPort);
+        void destroy(QC::usize index);
+        QC::u32 makeIsn(const TCPConnection &conn);
+        TCPConnection *findListener(QC::u16 localPort);
+        void acceptSyn(IPv4Address source, const TCPHeader *header);
         TCPConnection *findConnection(IPv4Address remoteAddr, QC::u16 remotePort,
                                       QC::u16 localPort);
         QC::u16 calculateChecksum(IPv4Address srcAddr, IPv4Address destAddr,

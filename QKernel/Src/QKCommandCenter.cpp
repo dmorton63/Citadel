@@ -7660,11 +7660,8 @@ namespace QK::CmdCenter
                     while (QK::Time::milliseconds() < closeDeadlineMs)
                     {
                         QK::System::pump();
-                        if (conn->state == QNet::TCPState::Closed)
-                            break;
                         QK::Time::sleep(10);
                     }
-                    tcp->drop(conn);
                     return true;
                 }
                 if (conn->state == QNet::TCPState::Closed)
@@ -7939,11 +7936,8 @@ namespace QK::CmdCenter
                 while (QK::Time::milliseconds() < closeDeadlineMs)
                 {
                     QK::System::pump();
-                    if (conn->state == QNet::TCPState::Closed)
-                        break;
                     QK::Time::sleep(10);
                 }
-                tcp->drop(conn);
                 return true;
             }
 
@@ -8098,21 +8092,14 @@ namespace QK::CmdCenter
                 return true;
             }
 
-            // Graceful close: send FIN and give the stack a moment to exchange final ACKs.
-            if (conn->state == QNet::TCPState::Established || conn->state == QNet::TCPState::CloseWait)
+            // Graceful close: the stack finishes the FIN exchange and frees the connection.
+            tcp->close(conn);
+            const QC::u64 closeDeadlineMs = QK::Time::milliseconds() + 250;
+            while (QK::Time::milliseconds() < closeDeadlineMs)
             {
-                tcp->close(conn);
-                const QC::u64 closeDeadlineMs = QK::Time::milliseconds() + 250;
-                while (QK::Time::milliseconds() < closeDeadlineMs)
-                {
-                    QK::System::pump();
-                    if (conn->state == QNet::TCPState::Closed)
-                        break;
-                    QK::Time::sleep(10);
-                }
+                QK::System::pump();
+                QK::Time::sleep(10);
             }
-
-            tcp->drop(conn);
             return true;
         }
 

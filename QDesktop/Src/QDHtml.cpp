@@ -523,8 +523,13 @@ namespace QD::Html
                 QK::Time::sleep(50);
             }
 
-            if (!conn || conn->state != QNet::TCPState::Established)
+            if (!conn)
                 return false;
+            if (conn->state != QNet::TCPState::Established)
+            {
+                tcp->close(conn);
+                return false;
+            }
 
             char req[768];
             QC::String::memset(req, 0, sizeof(req));
@@ -582,11 +587,8 @@ namespace QD::Html
             while (QK::Time::milliseconds() < closeDeadline)
             {
                 QK::System::pump();
-                if (conn->state == QNet::TCPState::Closed)
-                    break;
                 QK::Time::sleep(10);
             }
-            tcp->drop(conn);
 
             if (resp.size() < 12)
                 return false;
