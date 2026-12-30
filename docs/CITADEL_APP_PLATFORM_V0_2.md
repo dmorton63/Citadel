@@ -221,8 +221,12 @@ Live network smoke is available through `tools/network_qemu_smoke.py`. It boots
 the BIOS/QEMU e1000 path with a USB-only keyboard, acquires a DHCP lease, pings
 the gateway, and writes `build/network.pcap` for packet verification. The second
 command also checks that input survives a command that pumps the xHCI
-controller. DNS has host parser tests only; it is not asserted live because the
-result depends on the host's resolver.
+controller.
+
+`python3 tools/dns_qemu_smoke.py` checks DNS end to end without root or host
+networking. It connects the guest NIC to a scripted peer that answers ARP, DHCP
+and DNS, then covers success, retransmission, forged replies, NXDOMAIN,
+malformed and oversized replies, and timeout.
 
 The DNS client accepts only a reply echoing its question, and only an A record
 owned by that name or its CNAME chain. Server errors, truncated replies and
