@@ -251,6 +251,8 @@ only if it carries the expected sequence number (in SynSent, if it acknowledges
 the SYN); another in-window reset is answered with an ACK.
 ACKs outside the unacknowledged send window are ignored, and payload or FIN
 segments outside receive sequence order are not accepted.
+The receive window equals free space in the 8192-byte receive ring. Full-window
+payload is acknowledged but not accepted until ring space becomes available.
 
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with

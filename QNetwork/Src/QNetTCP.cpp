@@ -83,6 +83,7 @@ namespace QNet
     static constexpr QC::usize DEFAULT_SEND_BUFFER = 8192;
     static constexpr QC::usize DEFAULT_RECV_BUFFER = 8192;
     static constexpr QC::usize DEFAULT_WINDOW = 65535;
+    static constexpr QC::usize DEFAULT_RECV_WINDOW = 8192;
 
     static void clearInFlightTx(TCPConnection *conn)
     {
@@ -502,7 +503,7 @@ namespace QNet
         conn->localAddr = Stack::instance().ip()->address();
         conn->localPort = localPort;
         conn->sendWindow = DEFAULT_WINDOW;
-        conn->recvWindow = DEFAULT_WINDOW;
+        conn->recvWindow = static_cast<QC::u32>(DEFAULT_RECV_WINDOW);
         conn->synRtoMs = 250;
 
         m_connections[slot] = conn;
@@ -782,6 +783,7 @@ namespace QNet
         const QC::usize n = ringRead(conn->recvBuffer, conn->recvBufferSize,
                                      conn->recvHead, conn->recvCount,
                                      static_cast<QC::u8 *>(buffer), length);
+        conn->recvWindow = static_cast<QC::u32>(conn->recvBufferSize - conn->recvCount);
         return static_cast<QC::isize>(n);
     }
 
@@ -964,12 +966,15 @@ namespace QNet
             if (length > 0)
             {
                 // Only accept in-order data for now.
-                if (validSeq && seqNum == conn->recvNext && conn->recvBuffer && conn->recvBufferSize)
+                if (validSeq && seqNum == conn->recvNext && conn->recvBuffer &&
+                    conn->recvBufferSize &&
+                    length <= conn->recvBufferSize - conn->recvCount)
                 {
                     written = ringWrite(conn->recvBuffer, conn->recvBufferSize,
                                         conn->recvTail, conn->recvCount,
                                         static_cast<const QC::u8 *>(data), length);
                     conn->recvNext += static_cast<QC::u32>(written);
+                    conn->recvWindow = static_cast<QC::u32>(conn->recvBufferSize - conn->recvCount);
                     shouldAck = true;
                 }
                 else

@@ -281,6 +281,38 @@ static void testPassiveCloseIsReaped()
     assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
 }
 
+static void testReceiveWindow()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    const QC::u32 next = handshake(5000);
+    TCPConnection *conn = g_tcp.accept(listener);
+
+    std::string fill(8192, 'a');
+    g_sent.clear();
+    deliver(5000, 80, ACK | PSH, 101, next, fill);
+    assert(conn->recvCount == 8192);
+    assert(conn->recvWindow == 0);
+    const QC::u32 fullNext = conn->recvNext;
+
+    deliver(5000, 80, ACK | PSH, fullNext, next, "x");
+    assert(conn->recvCount == 8192);
+    assert(conn->recvNext == fullNext);
+    assert(g_sent.back().flags == ACK);
+
+    char drained[8192] = {};
+    assert(g_tcp.receive(conn, drained, sizeof(drained)) == 8192);
+    assert(conn->recvWindow == 8192);
+    deliver(5000, 80, ACK | PSH, fullNext, next, "ok");
+    assert(conn->recvNext == fullNext + 2);
+    char tail[8] = {};
+    assert(g_tcp.receive(conn, tail, sizeof(tail)) == 2);
+    assert(std::string(tail, 2) == "ok");
+
+    g_tcp.drop(conn);
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
 static void testCorruptAndForgedSegments()
 {
     TCPConnection *listener = g_tcp.listen(80);
@@ -333,6 +365,7 @@ static void testCorruptAndForgedSegments()
 
 int main()
 {
+    testReceiveWindow();
     testCorruptAndForgedSegments();
     testListenAndAccept();
     testBacklogAndReset();
