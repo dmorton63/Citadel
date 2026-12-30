@@ -2392,8 +2392,7 @@ namespace QK::CmdCenter
             }
 
             QNet::DNSClient client;
-            const QC::u16 txid = static_cast<QC::u16>((QK::Time::milliseconds() & 0xFFFF) ^ 0x5A5A);
-            if (client.begin(dns, token, txid) != QC::Status::Success)
+            if (client.begin(dns, token) != QC::Status::Success)
             {
                 ctx.writeLine("resolve: query failed");
                 return false;
@@ -7541,8 +7540,7 @@ namespace QK::CmdCenter
             }
 
             QNet::DNSClient client;
-            const QC::u16 txid = static_cast<QC::u16>((QK::Time::milliseconds() & 0xFFFF) ^ 0xA5A5);
-            if (client.begin(dns, name, txid) != QC::Status::Success)
+            if (client.begin(dns, name) != QC::Status::Success)
             {
                 ctx.writeLine("nslookup: query failed");
                 return true;

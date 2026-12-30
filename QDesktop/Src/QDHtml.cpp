@@ -465,8 +465,7 @@ namespace QD::Html
                     return false;
 
                 QNet::DNSClient dns;
-                const QC::u16 txid = static_cast<QC::u16>(QK::Time::milliseconds() & 0xFFFFu);
-                if (dns.begin(dnsServer, host, txid) != QC::Status::Success)
+                if (dns.begin(dnsServer, host) != QC::Status::Success)
                     return false;
 
                 const QC::u64 dnsDeadline = QK::Time::milliseconds() + 5000;

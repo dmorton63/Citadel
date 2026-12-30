@@ -121,7 +121,6 @@ namespace QNet
         static constexpr QC::usize MAX_BINDINGS = 256;
         UDPBinding *m_bindings[MAX_BINDINGS];
         UdpSessionTable m_sessions;
-        QC::u16 m_nextPort;
     };
 
 } // namespace QNet

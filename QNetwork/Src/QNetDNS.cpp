@@ -7,6 +7,8 @@
 #include "QNetUDP.h"
 
 #include "QCString.h"
+#include "QKEntropy.h"
+#include "QKTime.h"
 
 namespace QNet
 {
@@ -28,7 +30,7 @@ namespace QNet
 
     DNSClient::DNSClient()
         : m_binding(nullptr), m_server{}, m_txid(0), m_active(false),
-          m_result(DnsResult::Ignored), m_name{}
+          m_result(DnsResult::Ignored), m_attempts(0), m_retryMs(0), m_nextRetryMs(0), m_name{}
     {
     }
 
@@ -37,13 +39,18 @@ namespace QNet
         reset();
     }
 
-    void DNSClient::reset()
+    void DNSClient::releaseBinding()
     {
         if (m_binding)
         {
             Stack::instance().udp()->unbind(m_binding);
             m_binding = nullptr;
         }
+    }
+
+    void DNSClient::reset()
+    {
+        releaseBinding();
         m_active = false;
         m_server.value = 0;
         m_txid = 0;
@@ -68,7 +75,7 @@ namespace QNet
         }
     }
 
-    QC::Status DNSClient::begin(IPv4Address server, const char *name, QC::u16 txid)
+    QC::Status DNSClient::begin(IPv4Address server, const char *name)
     {
         reset();
 
@@ -82,7 +89,8 @@ namespace QNet
             return QC::Status::InvalidParam;
 
         m_server = server;
-        m_txid = txid;
+        // Output is filled even before the pool is seeded (Status::Busy).
+        (void)QK::Entropy::fillRandom(&m_txid, sizeof(m_txid));
         QC::String::strncpy(m_name, name, sizeof(m_name) - 1);
         m_name[sizeof(m_name) - 1] = '\0';
 
@@ -98,6 +106,9 @@ namespace QNet
         }
 
         m_active = true;
+        m_attempts = 1;
+        m_retryMs = FirstRetryMs;
+        m_nextRetryMs = QK::Time::milliseconds() + m_retryMs;
         return QC::Status::Success;
     }
 
@@ -164,12 +175,22 @@ namespace QNet
         if (!m_active || !m_binding)
             return false;
 
+        if (m_attempts < MaxAttempts && QK::Time::milliseconds() >= m_nextRetryMs)
+        {
+            (void)sendQuery(m_name);
+            ++m_attempts;
+            m_retryMs *= 2;
+            m_nextRetryMs = QK::Time::milliseconds() + m_retryMs;
+        }
+
         QC::u8 buf[512];
         IPv4Address src{};
         QC::u16 srcPort = 0;
         bool truncated = false;
         const QC::isize n = Stack::instance().udp()->receive(m_binding, buf, sizeof(buf), &src, &srcPort, &truncated);
         if (n <= 0)
+            return false;
+        if (src.value != m_server.value || srcPort != 53)
             return false;
 
         // Treat a datagram too big for the buffer like a server-truncated reply.
@@ -182,6 +203,7 @@ namespace QNet
 
         m_result = result;
         m_active = false;
+        releaseBinding();
         return result == DnsResult::Address;
     }
 

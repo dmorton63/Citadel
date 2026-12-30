@@ -220,6 +220,18 @@ target_include_directories(test_dns_packet PRIVATE
 )
 add_test(NAME dns_packet COMMAND test_dns_packet)
 
+add_executable(test_dns_client
+    tools/tests/test_dns_client.cpp
+    QNetwork/Src/QNetDNS.cpp
+    QCCore/Src/QCString.cpp
+)
+target_include_directories(test_dns_client PRIVATE
+    QCCore/Include
+    QNetwork/Include
+    QKernel/Include
+)
+add_test(NAME dns_client COMMAND test_dns_client)
+
 add_executable(test_udp_dhcp_session
     tools/tests/test_udp_dhcp_session.cpp
 )

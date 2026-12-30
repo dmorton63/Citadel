@@ -8,6 +8,7 @@
 #include "QCString.h"
 #include "QKMemHeap.h"
 #include "QKRuntimeRegistries.h"
+#include "QKEntropy.h"
 #include "QKTime.h"
 
 namespace QNet
@@ -97,7 +98,6 @@ namespace QNet
     }
 
     UDP::UDP()
-        : m_nextPort(49152)
     {
         memset(m_bindings, 0, sizeof(m_bindings));
     }
@@ -126,7 +126,6 @@ namespace QNet
 
     void UDP::initialize()
     {
-        m_nextPort = 49152;
         m_sessions.reset();
     }
 
@@ -380,10 +379,10 @@ namespace QNet
 
     QC::u16 UDP::allocatePort()
     {
-        QC::u16 port = m_nextPort++;
-        if (m_nextPort >= 65535)
-            m_nextPort = 49152;
-        return port;
+        // Random so that off-path senders cannot predict the reply port.
+        QC::u16 value = 0;
+        (void)QK::Entropy::fillRandom(&value, sizeof(value));
+        return static_cast<QC::u16>(49152 + (value % 16384));
     }
 
     QC::u16 UDP::calculateChecksum(IPv4Address srcAddr, IPv4Address destAddr,

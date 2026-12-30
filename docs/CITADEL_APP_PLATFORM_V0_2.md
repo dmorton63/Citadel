@@ -226,8 +226,10 @@ result depends on the host's resolver.
 
 The DNS client accepts only a reply echoing its question, and only an A record
 owned by that name or its CNAME chain. Server errors, truncated replies and
-names without an IPv4 address fail immediately. There is no retransmit or TCP
-fallback, and transaction IDs and source ports remain predictable.
+names without an IPv4 address fail immediately. Replies must come from the
+queried server on port 53. An unanswered query is retransmitted after 1 and 3
+seconds; there is no TCP fallback. Transaction IDs and UDP ephemeral ports come
+from the kernel generator, which has only timestamp jitter without a TPM.
 
 Each UDP binding queues at most 32 unread datagrams and drops later arrivals.
 `UDP::receive` flags a datagram cut to fit the caller's buffer, and inbound
