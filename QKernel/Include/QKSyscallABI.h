@@ -7,6 +7,14 @@
 
 namespace QK::Syscall
 {
+    struct NetRecvMetadata
+    {
+        QC::u64 received;
+        QC::u32 sourceIp;
+        QC::u16 sourcePort;
+        QC::u8 truncated;
+        QC::u8 reserved;
+    };
 
     using Handle = QC::u64;
     using Pid = QC::u64;

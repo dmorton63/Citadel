@@ -214,6 +214,29 @@ namespace QK::App
         return QC::Status::NotFound;
     }
 
+    QC::Status NetManager::recv(QC::u32 ownerPid, QC::u64 handle, void* bytes, QC::usize length,
+                                QC::usize& received, QNet::SocketAddress& source, bool& truncated)
+    {
+        source.address.value = 0;
+        source.port = 0;
+        truncated = false;
+        const QC::Status status = recv(ownerPid, handle, bytes, length, received);
+        if (status != QC::Status::Success)
+            return status;
+        for (QC::usize i = 0; i < kMaxSockets; ++i)
+        {
+            const SocketSlot& slot = m_slots[i];
+            if (!slot.used || slot.handle != handle || slot.ownerPid != ownerPid)
+                continue;
+#ifndef CITADEL_TEST_NO_QNET
+            source = slot.socket->receivedSource();
+            truncated = slot.socket->receiveTruncated();
+#endif
+            break;
+        }
+        return QC::Status::Success;
+    }
+
     bool NetManager::copyView(QC::u64 handle, NetSocketView& out) const
     {
         for (QC::usize i = 0; i < kMaxSockets; ++i)

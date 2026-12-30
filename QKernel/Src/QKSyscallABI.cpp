@@ -700,11 +700,13 @@ namespace QK::Syscall
                 return static_cast<QC::i64>(Error::InvalidArg);
             QC::u8 buffer[4096];
             QC::usize received = 0;
+            QNet::SocketAddress source{};
+            bool truncated = false;
             const QC::u64 cap = a2 > sizeof(buffer) ? sizeof(buffer) : a2;
             const QC::Status status = App::NetManager::instance().recv(
                 App::ProcessManager::instance().currentPid(),
                 static_cast<QC::u64>(a0), buffer,
-                static_cast<QC::usize>(cap), received);
+                static_cast<QC::usize>(cap), received, source, truncated);
             if (status == QC::Status::NotFound)
                 return static_cast<QC::i64>(Error::BadHandle);
             if (status == QC::Status::InvalidParam)
@@ -720,12 +722,28 @@ namespace QK::Syscall
                 return static_cast<QC::i64>(Error::InvalidArg);
             if (a4 != 0)
             {
-                const QC::u64 outRead = received;
-                if (Memory::VMM::instance().copyToUser(
-                        Memory::VMM::instance().currentAddressSpace(),
-                        static_cast<QC::VirtAddr>(a4), &outRead,
-                        sizeof(outRead)) != QC::Status::Success)
-                    return static_cast<QC::i64>(Error::InvalidArg);
+                if ((a3 & 1u) != 0)
+                {
+                    NetRecvMetadata metadata{};
+                    metadata.received = received;
+                    metadata.sourceIp = source.address.value;
+                    metadata.sourcePort = source.port;
+                    metadata.truncated = truncated ? 1 : 0;
+                    if (Memory::VMM::instance().copyToUser(
+                            Memory::VMM::instance().currentAddressSpace(),
+                            static_cast<QC::VirtAddr>(a4), &metadata,
+                            sizeof(metadata)) != QC::Status::Success)
+                        return static_cast<QC::i64>(Error::InvalidArg);
+                }
+                else
+                {
+                    const QC::u64 outRead = received;
+                    if (Memory::VMM::instance().copyToUser(
+                            Memory::VMM::instance().currentAddressSpace(),
+                            static_cast<QC::VirtAddr>(a4), &outRead,
+                            sizeof(outRead)) != QC::Status::Success)
+                        return static_cast<QC::i64>(Error::InvalidArg);
+                }
             }
             return static_cast<QC::i64>(received);
         }

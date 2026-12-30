@@ -186,6 +186,11 @@ Required permissions:
 | Net.Recv | `0x0707` | `i64 sys_net_recv(handle_t s, void* buf, u64 cap, u32 flags, u64* out_n)` | `0` |
 | Net.Close | `0x0708` | `i64 sys_net_close(handle_t s)` | `0` |
 
+`Net.Recv` flags bit `0x1` requests source/truncation metadata in `out_n`.
+The metadata layout is `{ u64 received, u32 source_ip, u16 source_port,
+u8 truncated, u8 reserved }` (16 bytes). Existing callers using flags `0`
+continue to receive only a `u64 received` count at `out_n`.
+
 ## 13. Family 0x08 UI
 
 Required permission:

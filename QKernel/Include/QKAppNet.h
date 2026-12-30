@@ -30,6 +30,8 @@ namespace QK::App
                         QC::usize& sent);
         QC::Status recv(QC::u32 ownerPid, QC::u64 handle, void* bytes, QC::usize length,
                         QC::usize& received);
+        QC::Status recv(QC::u32 ownerPid, QC::u64 handle, void* bytes, QC::usize length,
+                        QC::usize& received, QNet::SocketAddress& source, bool& truncated);
         bool copyView(QC::u64 handle, NetSocketView& out) const;
 
     private:
