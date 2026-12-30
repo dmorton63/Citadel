@@ -336,9 +336,16 @@ namespace QNet
         if (!parseOptions(options, optLen, &msgType))
             return false;
 
-        // yiaddr is our offered/assigned address. Keep raw bytes as-is.
+        // yiaddr is encoded in network byte order in the BOOTP header.
+        // Copy raw octets directly because IPv4Address is a host-union
+        // representation on this little-endian kernel.
         IPv4Address yiaddr{};
-        yiaddr.value = ntohl(bootp->yiaddr);
+        const QC::u8 *yiaddrBytes =
+            reinterpret_cast<const QC::u8 *>(&bootp->yiaddr);
+        yiaddr.octets[0] = yiaddrBytes[0];
+        yiaddr.octets[1] = yiaddrBytes[1];
+        yiaddr.octets[2] = yiaddrBytes[2];
+        yiaddr.octets[3] = yiaddrBytes[3];
         if (yiaddr.value == 0)
             return false;
 
@@ -360,7 +367,14 @@ namespace QNet
         {
             m_discoverRetries = 0;
             m_requestRetries = 0;
-            outLease->address = yiaddr;
+            // Some minimal DHCP/NAT implementations encode yiaddr as
+            // 255.255.255.255 or 0.0.0.0 in ACK. Prefer the validated
+            // OFFER address in that case.
+            outLease->address =
+                (m_offeredAddr.value != 0 &&
+                 (yiaddr.value == 0xFFFFFFFFu || yiaddr.value == 0))
+                    ? m_offeredAddr
+                    : yiaddr;
             if (m_subnetMask.value != 0)
             {
                 outLease->subnetMask = m_subnetMask;

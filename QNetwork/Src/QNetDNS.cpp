@@ -234,7 +234,12 @@ namespace QNet
 
             const QC::u16 type = static_cast<QC::u16>((buf[off] << 8) | buf[off + 1]);
             const QC::u16 cls = static_cast<QC::u16>((buf[off + 2] << 8) | buf[off + 3]);
-            (void)ntohl(*reinterpret_cast<const QC::u32 *>(buf + off + 4)); // ttl
+            QC::u32 ttl_be =
+                (static_cast<QC::u32>(buf[off + 4]) << 24) |
+                (static_cast<QC::u32>(buf[off + 5]) << 16) |
+                (static_cast<QC::u32>(buf[off + 6]) << 8) |
+                (static_cast<QC::u32>(buf[off + 7]) << 0);
+            (void)ntohl(ttl_be);
             const QC::u16 rdlen = static_cast<QC::u16>((buf[off + 8] << 8) | buf[off + 9]);
             off += 10;
 
