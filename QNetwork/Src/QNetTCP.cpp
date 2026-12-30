@@ -223,6 +223,43 @@ namespace QNet
             conn->synRtoMs = (rto < 4000) ? (rto * 2) : 4000;
         }
 
+        // FIN retransmits for FinWait1, Closing and LastAck.
+        constexpr QC::u8 kMaxFinRetries = 5;
+        for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
+        {
+            TCPConnection *conn = m_connections[i];
+            if (!conn)
+                continue;
+            if (conn->state != TCPState::FinWait1 &&
+                conn->state != TCPState::Closing &&
+                conn->state != TCPState::LastAck)
+                continue;
+
+            if (conn->finLastTxMs == 0)
+            {
+                conn->finLastTxMs = nowMs;
+                continue;
+            }
+
+            const QC::u64 elapsed = nowMs - conn->finLastTxMs;
+            const QC::u32 rto = (conn->finRtoMs != 0) ? conn->finRtoMs : 500;
+            if (elapsed < static_cast<QC::u64>(rto))
+                continue;
+
+            if (conn->finRetries >= kMaxFinRetries)
+            {
+                conn->state = TCPState::Closed;
+                continue;
+            }
+
+            const QC::u32 finSeq = conn->sendNext - 1;
+            sendSegment(conn, TCPFlags::FIN | TCPFlags::ACK,
+                        nullptr, 0, finSeq, conn->recvNext);
+            conn->finRetries++;
+            conn->finLastTxMs = nowMs;
+            conn->finRtoMs = (rto < 4000) ? (rto * 2) : 4000;
+        }
+
         // Minimal data retransmit logic for one in-flight small segment.
         constexpr QC::u8 kMaxDataRetries = 5;
         for (QC::usize i = 0; i < MAX_CONNECTIONS; ++i)
@@ -354,6 +391,9 @@ namespace QNet
             v.txInFlightRetries = conn->txInFlightRetries;
             v.txInFlightLastTxMs = conn->txInFlightLastTxMs;
             v.txInFlightRtoMs = conn->txInFlightRtoMs;
+            v.finLastTxMs = conn->finLastTxMs;
+            v.finRtoMs = conn->finRtoMs;
+            v.finRetries = conn->finRetries;
         }
 
         return n;
@@ -648,12 +688,18 @@ namespace QNet
             sendSegment(conn, TCPFlags::FIN | TCPFlags::ACK, nullptr, 0);
             conn->sendNext++;
             conn->state = TCPState::FinWait1;
+            conn->finLastTxMs = m_nowMs;
+            conn->finRtoMs = 500;
+            conn->finRetries = 0;
             break;
 
         case TCPState::CloseWait:
             sendSegment(conn, TCPFlags::FIN | TCPFlags::ACK, nullptr, 0);
             conn->sendNext++;
             conn->state = TCPState::LastAck;
+            conn->finLastTxMs = m_nowMs;
+            conn->finRtoMs = 500;
+            conn->finRetries = 0;
             break;
 
         default:
@@ -972,7 +1018,11 @@ namespace QNet
                 if (fin)
                     conn->state = allAcked ? TCPState::TimeWait : TCPState::Closing;
                 else if (allAcked)
+                {
                     conn->state = TCPState::FinWait2;
+                    conn->finRetries = 0;
+                    conn->finLastTxMs = 0;
+                }
             }
             else if (conn->state == TCPState::FinWait2 && fin)
                 conn->state = TCPState::TimeWait;

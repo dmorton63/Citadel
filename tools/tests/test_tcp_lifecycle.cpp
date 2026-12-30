@@ -225,6 +225,23 @@ static void testActiveCloseIsReaped()
 
     assert(g_tcp.send(conn, "data", 4) == 4);
     g_tcp.close(conn);
+    g_sent.clear();
+    g_tcp.poll(1500);
+    g_tcp.poll(2000);
+    assert(g_sent.size() >= 1);
+    bool sawFin = false;
+    for (const Segment &segment : g_sent)
+        sawFin |= (segment.flags & FIN) != 0;
+    assert(sawFin);
+
+    g_sent.clear();
+    g_tcp.poll(3500);
+    assert(g_sent.size() >= 1);
+    sawFin = false;
+    for (const Segment &segment : g_sent)
+        sawFin |= (segment.flags & FIN) != 0;
+    assert(sawFin);
+
     // An ACK for the data alone does not acknowledge the FIN.
     deliver(80, port, ACK, 501, next + 4);
     assert(conn->state == TCPState::FinWait1);
@@ -237,9 +254,9 @@ static void testActiveCloseIsReaped()
     deliver(80, port, FIN | ACK, 501, next + 5); // our ACK was lost
     assert(g_sent.size() == 2 && g_sent.back().ack == 502);
 
-    g_tcp.poll(1000);
+    g_tcp.poll(3500);
     assert(connectionCount() == 1);
-    g_tcp.poll(1000 + TCP::ReleaseTimeoutMs);
+    g_tcp.poll(3500 + TCP::ReleaseTimeoutMs);
     assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
 }
 

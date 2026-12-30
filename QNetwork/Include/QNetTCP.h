@@ -115,6 +115,11 @@ namespace QNet
         QC::u32 txInFlightRtoMs;
         QC::u8 txInFlightRetries;
 
+        // FIN retransmit tracking for graceful close.
+        QC::u64 finLastTxMs;
+        QC::u32 finRtoMs;
+        QC::u8 finRetries;
+
         // Set by close(): TCP owns the connection from then on and frees it.
         bool released;
         QC::u64 releasedAtMs;
@@ -146,6 +151,10 @@ namespace QNet
         QC::u8 txInFlightRetries;
         QC::u64 txInFlightLastTxMs;
         QC::u32 txInFlightRtoMs;
+
+        QC::u64 finLastTxMs;
+        QC::u32 finRtoMs;
+        QC::u8 finRetries;
     };
 
     class TCP

@@ -243,7 +243,8 @@ traffic is accepted only within 30 seconds of activity on an outbound flow.
 A TCP listener stays in Listen and creates one connection per SYN, holding at
 most 8 that have not yet been accepted. `TCP::close` hands the connection back
 to TCP, which frees it when the FIN exchange ends or after 10 seconds; callers
-must not use the pointer afterwards. Unacknowledged FINs are not retransmitted.
+must not use the pointer afterwards. FinWait1, Closing and LastAck retry a FIN
+five times with exponential backoff, starting at 500 ms.
 
 Received segments with a bad checksum are dropped. A reset closes a connection
 only if it carries the expected sequence number (in SynSent, if it acknowledges
@@ -252,7 +253,8 @@ the SYN); another in-window reset is answered with an ACK.
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with
 the scripted peer and checks two concurrent handshakes, a repeated SYN, echo and
-close, the closed port afterwards, timeout, and that no connections remain.
+close, FIN retransmission, the closed port afterwards, timeout, and that no
+connections remain.
 
 Process-owned network socket handles are owner-bound: bind, connect, listen,
 send, recv, and close resolve the active PID together with the handle and reject
