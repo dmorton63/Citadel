@@ -167,9 +167,14 @@ namespace QNet
         QC::u8 buf[512];
         IPv4Address src{};
         QC::u16 srcPort = 0;
-        const QC::isize n = Stack::instance().udp()->receive(m_binding, buf, sizeof(buf), &src, &srcPort);
+        bool truncated = false;
+        const QC::isize n = Stack::instance().udp()->receive(m_binding, buf, sizeof(buf), &src, &srcPort, &truncated);
         if (n <= 0)
             return false;
+
+        // Treat a datagram too big for the buffer like a server-truncated reply.
+        if (truncated)
+            buf[2] |= 0x02;
 
         const DnsResult result = parseDnsResponse(buf, static_cast<QC::usize>(n), m_txid, m_name, outAddress);
         if (result == DnsResult::Ignored)

@@ -8,6 +8,7 @@
 #include "QCString.h"
 #include "QKMemHeap.h"
 #include "QKRuntimeRegistries.h"
+#include "QKTime.h"
 
 namespace QNet
 {
@@ -25,12 +26,6 @@ namespace QNet
             proc.parentPid = 0;
             proc.state = QK::Runtime::ProcessState::Running;
             return regs.createProcess(proc) == kInternalNetworkOwnerPid;
-        }
-
-        static QC::u64 nextSessionTick()
-        {
-            static QC::u64 s_tick = 0;
-            return ++s_tick;
         }
 
         static void appendU16Dec(char *dst, QC::usize cap, QC::u16 value)
@@ -105,7 +100,6 @@ namespace QNet
         : m_nextPort(49152)
     {
         memset(m_bindings, 0, sizeof(m_bindings));
-        memset(m_sessions, 0, sizeof(m_sessions));
     }
 
     UDP::~UDP()
@@ -133,7 +127,7 @@ namespace QNet
     void UDP::initialize()
     {
         m_nextPort = 49152;
-        memset(m_sessions, 0, sizeof(m_sessions));
+        m_sessions.reset();
     }
 
     UDPBinding *UDP::bind(QC::u16 port)
@@ -186,6 +180,7 @@ namespace QNet
         binding->port = port;
         binding->active = true;
         binding->recvQueue = nullptr;
+        binding->queued = 0;
 
         if (!validateOpenToken(port, kInternalNetworkOwnerPid))
         {
@@ -255,7 +250,7 @@ namespace QNet
                                              dest, packet, packetLen);
 
         // Track outbound flow so inbound response traffic can be session-validated.
-        noteOutboundSession(dest, destPort, sourcePort, nextSessionTick());
+        m_sessions.note(dest, destPort, sourcePort, QK::Time::milliseconds());
 
         Stack::instance().ip()->sendPacket(dest, static_cast<QC::u8>(Protocol::UDP),
                                            packet, packetLen);
@@ -266,25 +261,18 @@ namespace QNet
     }
 
     QC::isize UDP::receive(UDPBinding *binding, void *buffer, QC::usize length,
-                           IPv4Address *source, QC::u16 *sourcePort)
+                           IPv4Address *source, QC::u16 *sourcePort, bool *truncated)
     {
+        if (truncated)
+            *truncated = false;
         if (!binding || !binding->active)
             return -1;
 
-        // Get first datagram from queue
-        auto *dgram = binding->recvQueue;
+        auto *dgram = dequeueDatagram(*binding);
         if (!dgram)
             return 0; // No data available
 
-        // Remove from queue
-        binding->recvQueue = dgram->next;
-
-        // Copy data
-        QC::usize toCopy = dgram->length;
-        if (toCopy > length)
-            toCopy = length;
-
-        memcpy(buffer, dgram->data, toCopy);
+        const QC::usize toCopy = copyDatagram(*dgram, buffer, length, truncated);
 
         if (source)
             *source = dgram->source;
@@ -320,9 +308,11 @@ namespace QNet
 
         // Port Manager stage 2 session gate:
         // only accept inbound UDP packets that match a recent outbound flow.
-        const QC::u64 nowMs = nextSessionTick();
         if (!isDhcpReplyDatagram(srcPort, destPort) &&
-            !hasRecentSession(source, srcPort, destPort, nowMs))
+            !m_sessions.accept(source, srcPort, destPort, QK::Time::milliseconds()))
+            return;
+
+        if (binding->queued >= UdpMaxQueuedDatagrams)
             return;
 
         // Extract payload
@@ -355,18 +345,8 @@ namespace QNet
             dgram->data = nullptr;
         }
 
-        // Add to receive queue
-        if (!binding->recvQueue)
-        {
-            binding->recvQueue = dgram;
-        }
-        else
-        {
-            auto *tail = binding->recvQueue;
-            while (tail->next)
-                tail = tail->next;
-            tail->next = dgram;
-        }
+        // Cannot be full: that was checked before allocating.
+        (void)enqueueDatagram(*binding, dgram);
     }
 
     QC::usize UDP::dropEphemeralBindings()
@@ -384,88 +364,6 @@ namespace QNet
             ++dropped;
         }
         return dropped;
-    }
-
-    void UDP::noteOutboundSession(IPv4Address remoteAddr, QC::u16 remotePort, QC::u16 localPort, QC::u64 nowMs)
-    {
-        if (remoteAddr.value == 0 || remotePort == 0 || localPort == 0)
-            return;
-
-        pruneSessions(nowMs);
-
-        QC::usize freeSlot = MAX_SESSIONS;
-        QC::usize oldestSlot = 0;
-        QC::u64 oldestMs = 0;
-        bool haveOldest = false;
-
-        for (QC::usize i = 0; i < MAX_SESSIONS; ++i)
-        {
-            Session &s = m_sessions[i];
-            if (s.used)
-            {
-                if (s.remoteAddr.value == remoteAddr.value &&
-                    s.remotePort == remotePort &&
-                    s.localPort == localPort)
-                {
-                    s.lastTxMs = nowMs;
-                    return;
-                }
-                if (!haveOldest || s.lastTxMs < oldestMs)
-                {
-                    oldestMs = s.lastTxMs;
-                    oldestSlot = i;
-                    haveOldest = true;
-                }
-            }
-            else if (freeSlot == MAX_SESSIONS)
-            {
-                freeSlot = i;
-            }
-        }
-
-        const QC::usize slot = (freeSlot != MAX_SESSIONS) ? freeSlot : oldestSlot;
-        Session &s = m_sessions[slot];
-        s.used = true;
-        s.remoteAddr = remoteAddr;
-        s.remotePort = remotePort;
-        s.localPort = localPort;
-        s.lastTxMs = nowMs;
-    }
-
-    bool UDP::hasRecentSession(IPv4Address remoteAddr, QC::u16 remotePort, QC::u16 localPort, QC::u64 nowMs)
-    {
-        pruneSessions(nowMs);
-        for (QC::usize i = 0; i < MAX_SESSIONS; ++i)
-        {
-            Session &s = m_sessions[i];
-            if (!s.used)
-                continue;
-            if (s.remoteAddr.value == remoteAddr.value &&
-                s.remotePort == remotePort &&
-                s.localPort == localPort)
-            {
-                // Keep active sessions warm while responses are flowing.
-                s.lastTxMs = nowMs;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void UDP::pruneSessions(QC::u64 nowMs)
-    {
-        if (nowMs == 0)
-            return;
-        for (QC::usize i = 0; i < MAX_SESSIONS; ++i)
-        {
-            Session &s = m_sessions[i];
-            if (!s.used)
-                continue;
-            if (s.lastTxMs == 0 || nowMs < s.lastTxMs)
-                continue;
-            if ((nowMs - s.lastTxMs) > SESSION_TIMEOUT_MS)
-                s = Session{};
-        }
     }
 
     UDPBinding *UDP::findBinding(QC::u16 port)

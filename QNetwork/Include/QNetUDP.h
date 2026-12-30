@@ -5,6 +5,7 @@
 
 #include "QCTypes.h"
 #include "QNetIP.h"
+#include "QNetUDPSessions.h"
 
 namespace QNet
 {
@@ -42,7 +43,49 @@ namespace QNet
             Datagram *next;
         };
         Datagram *recvQueue;
+        QC::usize queued;
     };
+
+    // Bounds the memory an unread binding can hold.
+    constexpr QC::usize UdpMaxQueuedDatagrams = 32;
+
+    // Returns false, leaving the caller to free `datagram`, when the queue is full.
+    inline bool enqueueDatagram(UDPBinding &binding, UDPBinding::Datagram *datagram)
+    {
+        if (binding.queued >= UdpMaxQueuedDatagrams)
+            return false;
+        datagram->next = nullptr;
+        auto **link = &binding.recvQueue;
+        while (*link)
+            link = &(*link)->next;
+        *link = datagram;
+        ++binding.queued;
+        return true;
+    }
+
+    inline UDPBinding::Datagram *dequeueDatagram(UDPBinding &binding)
+    {
+        auto *datagram = binding.recvQueue;
+        if (datagram)
+        {
+            binding.recvQueue = datagram->next;
+            --binding.queued;
+        }
+        return datagram;
+    }
+
+    // Copies what fits; `truncated` reports whether the rest was discarded.
+    inline QC::usize copyDatagram(const UDPBinding::Datagram &datagram, void *buffer,
+                                  QC::usize length, bool *truncated)
+    {
+        const QC::usize count = datagram.length < length ? datagram.length : length;
+        auto *out = static_cast<QC::u8 *>(buffer);
+        for (QC::usize i = 0; i < count; ++i)
+            out[i] = datagram.data[i];
+        if (truncated)
+            *truncated = count < datagram.length;
+        return count;
+    }
 
     class UDP
     {
@@ -59,8 +102,9 @@ namespace QNet
         // Data transfer
         QC::Status send(IPv4Address dest, QC::u16 destPort, QC::u16 sourcePort,
                         const void *data, QC::usize length);
+        // Returns the bytes copied; an oversized datagram is cut and flagged.
         QC::isize receive(UDPBinding *binding, void *buffer, QC::usize length,
-                          IPv4Address *source, QC::u16 *sourcePort);
+                          IPv4Address *source, QC::u16 *sourcePort, bool *truncated = nullptr);
 
         // Packet handling
         void receivePacket(IPv4Address source, const void *data, QC::usize length);
@@ -69,29 +113,14 @@ namespace QNet
         QC::usize dropEphemeralBindings();
 
     private:
-        struct Session
-        {
-            bool used = false;
-            IPv4Address remoteAddr{};
-            QC::u16 remotePort = 0;
-            QC::u16 localPort = 0;
-            QC::u64 lastTxMs = 0;
-        };
-
-        void noteOutboundSession(IPv4Address remoteAddr, QC::u16 remotePort, QC::u16 localPort, QC::u64 nowMs);
-        bool hasRecentSession(IPv4Address remoteAddr, QC::u16 remotePort, QC::u16 localPort, QC::u64 nowMs);
-        void pruneSessions(QC::u64 nowMs);
-
         UDPBinding *findBinding(QC::u16 port);
         QC::u16 allocatePort();
         QC::u16 calculateChecksum(IPv4Address srcAddr, IPv4Address destAddr,
                                   const void *packet, QC::usize length);
 
         static constexpr QC::usize MAX_BINDINGS = 256;
-        static constexpr QC::usize MAX_SESSIONS = 256;
-        static constexpr QC::u64 SESSION_TIMEOUT_MS = 30000;
         UDPBinding *m_bindings[MAX_BINDINGS];
-        Session m_sessions[MAX_SESSIONS];
+        UdpSessionTable m_sessions;
         QC::u16 m_nextPort;
     };
 

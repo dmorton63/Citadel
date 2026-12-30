@@ -229,6 +229,11 @@ owned by that name or its CNAME chain. Server errors, truncated replies and
 names without an IPv4 address fail immediately. There is no retransmit or TCP
 fallback, and transaction IDs and source ports remain predictable.
 
+Each UDP binding queues at most 32 unread datagrams and drops later arrivals.
+`UDP::receive` flags a datagram cut to fit the caller's buffer, and inbound
+traffic is accepted only within 30 seconds of activity on an outbound flow.
+`QNet::Socket::recvFrom` does not yet report truncation.
+
 Process-owned network socket handles are owner-bound: bind, connect, listen,
 send, recv, and close resolve the active PID together with the handle and reject
 cross-process use. Socket cleanup is included in process cancellation and reap.
