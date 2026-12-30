@@ -115,6 +115,25 @@ namespace QNet
         }
     }
 
+    static bool ackInSendWindow(const TCPConnection *conn, QC::u32 ackNum)
+    {
+        if (!conn)
+            return false;
+        const QC::u32 sentWidth = conn->sendNext - conn->sendUnacked;
+        if (sentWidth == 0)
+            return ackNum == conn->sendNext;
+        const QC::u32 ackOffset = ackNum - conn->sendUnacked;
+        return ackOffset <= sentWidth;
+    }
+
+    static bool seqInReceiveWindow(const TCPConnection *conn, QC::u32 seqNum)
+    {
+        if (!conn)
+            return false;
+        const QC::u32 offset = seqNum - conn->recvNext;
+        return offset < conn->recvWindow;
+    }
+
     static QC::usize ringWrite(QC::u8 *buf, QC::usize bufSize, QC::usize &tail, QC::usize &count, const QC::u8 *src, QC::usize len)
     {
         if (!buf || bufSize == 0)
@@ -877,6 +896,8 @@ namespace QNet
         QC::u8 flags = header->flags;
         QC::u32 seqNum = ntohl(header->seqNumber);
         QC::u32 ackNum = ntohl(header->ackNumber);
+        const bool validAck = (flags & TCPFlags::ACK) && ackInSendWindow(conn, ackNum);
+        const bool validSeq = seqInReceiveWindow(conn, seqNum);
 
         if (flags & TCPFlags::RST)
         {
@@ -898,7 +919,7 @@ namespace QNet
         switch (conn->state)
         {
         case TCPState::SynSent:
-            if ((flags & TCPFlags::SYN) && allAcked)
+            if ((flags & TCPFlags::SYN) && allAcked && validAck)
             {
                 conn->recvNext = seqNum + 1;
                 conn->sendUnacked = ackNum;
@@ -919,7 +940,7 @@ namespace QNet
                 // The peer retransmitted its SYN, so our reply was lost.
                 sendSegment(conn, TCPFlags::SYN | TCPFlags::ACK, nullptr, 0, conn->iss, conn->recvNext);
             }
-            else if (allAcked)
+            else if (allAcked && validAck)
             {
                 conn->sendUnacked = ackNum;
                 conn->state = TCPState::Established;
@@ -930,7 +951,7 @@ namespace QNet
 
         case TCPState::Established:
         {
-            if (flags & TCPFlags::ACK)
+            if (validAck)
             {
                 conn->sendUnacked = ackNum;
                 onAckAdvance(conn, ackNum);
@@ -943,7 +964,7 @@ namespace QNet
             if (length > 0)
             {
                 // Only accept in-order data for now.
-                if (seqNum == conn->recvNext && conn->recvBuffer && conn->recvBufferSize)
+                if (validSeq && seqNum == conn->recvNext && conn->recvBuffer && conn->recvBufferSize)
                 {
                     written = ringWrite(conn->recvBuffer, conn->recvBufferSize,
                                         conn->recvTail, conn->recvCount,
@@ -983,12 +1004,12 @@ namespace QNet
             break;
 
         case TCPState::CloseWait:
-            if (flags & TCPFlags::ACK)
+            if (validAck)
             {
                 conn->sendUnacked = ackNum;
                 onAckAdvance(conn, ackNum);
             }
-            if (flags & TCPFlags::FIN)
+            if ((flags & TCPFlags::FIN) && validSeq && seqNum == conn->recvNext)
                 sendSegment(conn, TCPFlags::ACK, nullptr, 0);
             break;
 
@@ -998,7 +1019,7 @@ namespace QNet
         case TCPState::LastAck:
         case TCPState::TimeWait:
         {
-            if (flags & TCPFlags::ACK)
+            if (validAck)
             {
                 conn->sendUnacked = ackNum;
                 onAckAdvance(conn, ackNum);

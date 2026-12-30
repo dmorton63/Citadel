@@ -295,14 +295,26 @@ static void testCorruptAndForgedSegments()
     char byte;
     assert(g_sent.empty() && g_tcp.receive(conn, &byte, 1) == 0);
 
+    const QC::u32 sendUnacked = conn->sendUnacked;
+    deliver(5000, 80, ACK | PSH, 102, next + 10000, "bad");
+    assert(g_tcp.receive(conn, &byte, 1) == 0);
+    deliver(5000, 80, ACK, 101, next + 10000);
+    assert(conn->sendUnacked == sendUnacked);
+    deliver(5000, 80, ACK | PSH, 101, next, "good");
+    char good[8] = {};
+    assert(g_tcp.receive(conn, good, sizeof(good)) == 4);
+    assert(std::string(good, 4) == "good");
+
     // Far outside the window: ignored. Inside it but inexact: challenged.
-    deliver(5000, 80, RST, 101 + conn->recvWindow, 0);
-    deliver(5000, 80, RST, 100, 0);
+    g_sent.clear();
+    const QC::u32 recvNext = conn->recvNext;
+    deliver(5000, 80, RST, recvNext + conn->recvWindow, 0);
+    deliver(5000, 80, RST, recvNext - 1, 0);
     assert(g_sent.empty() && conn->state == TCPState::Established);
-    deliver(5000, 80, RST, 102, 0);
-    assert(g_sent.size() == 1 && g_sent[0].flags == ACK && g_sent[0].ack == 101);
+    deliver(5000, 80, RST, recvNext + 1, 0);
+    assert(g_sent.size() == 1 && g_sent[0].flags == ACK && g_sent[0].ack == recvNext);
     assert(conn->state == TCPState::Established);
-    deliver(5000, 80, RST, 101, 0);
+    deliver(5000, 80, RST, recvNext, 0);
     assert(conn->state == TCPState::Closed);
 
     // Before the handshake completes, only the acknowledgement proves the sender.

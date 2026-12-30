@@ -249,6 +249,8 @@ five times with exponential backoff, starting at 500 ms.
 Received segments with a bad checksum are dropped. A reset closes a connection
 only if it carries the expected sequence number (in SynSent, if it acknowledges
 the SYN); another in-window reset is answered with an ACK.
+ACKs outside the unacknowledged send window are ignored, and payload or FIN
+segments outside receive sequence order are not accepted.
 
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with
