@@ -789,11 +789,22 @@ namespace QNet
 
     QC::isize TCP::receive(TCPConnection *conn, void *buffer, QC::usize length)
     {
-        if (!conn || (conn->state != TCPState::Established && conn->state != TCPState::CloseWait))
-            return -1;
-
         if (!buffer || length == 0)
             return 0;
+        if (!conn)
+            return -1;
+        if (conn->state == TCPState::Closed)
+        {
+            if (!conn->recvBuffer || conn->recvCount == 0)
+                return -2;
+            const QC::usize n = ringRead(conn->recvBuffer, conn->recvBufferSize,
+                                         conn->recvHead, conn->recvCount,
+                                         static_cast<QC::u8 *>(buffer), length);
+            conn->recvWindow = static_cast<QC::u32>(conn->recvBufferSize - conn->recvCount);
+            return static_cast<QC::isize>(n);
+        }
+        if (conn->state != TCPState::Established && conn->state != TCPState::CloseWait)
+            return -1;
         if (!conn->recvBuffer || conn->recvBufferSize == 0)
             return 0;
 

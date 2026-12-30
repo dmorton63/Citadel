@@ -203,6 +203,8 @@ namespace QK::App
             return QC::Status::Success;
 #else
             const QC::isize count = slot.socket->recv(bytes, length);
+            if (count == -2)
+                return QC::Status::Success;
             if (count < 0)
                 return QC::Status::Busy;
             received = static_cast<QC::usize>(count);

@@ -358,6 +358,11 @@ static void testReceiveWindow()
     char tail[8] = {};
     assert(g_tcp.receive(conn, tail, sizeof(tail)) == 2);
     assert(std::string(tail, 2) == "ok");
+    char eof[8] = {};
+    deliver(5000, 80, FIN | ACK, fullNext + 2, next);
+    assert(g_tcp.receive(conn, eof, sizeof(eof)) == 0);
+    conn->state = TCPState::Closed;
+    assert(g_tcp.receive(conn, eof, sizeof(eof)) == -2);
 
     g_tcp.drop(conn);
     g_tcp.close(listener);
