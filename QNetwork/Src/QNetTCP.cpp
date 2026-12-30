@@ -720,9 +720,13 @@ namespace QNet
         return static_cast<QC::isize>(n);
     }
 
-    void TCP::receivePacket(IPv4Address source, const void *data, QC::usize length)
+    void TCP::receivePacket(IPv4Address source, IPv4Address destination, const void *data, QC::usize length)
     {
         if (length < sizeof(TCPHeader))
+            return;
+
+        // Summing a segment together with its own checksum yields zero.
+        if (calculateChecksum(source, destination, data, length) != 0)
             return;
 
         const auto *header = static_cast<const TCPHeader *>(data);
@@ -830,7 +834,14 @@ namespace QNet
 
         if (flags & TCPFlags::RST)
         {
-            conn->state = TCPState::Closed;
+            // A reset must prove its sender has seen this connection (RFC 5961).
+            const bool exact = conn->state == TCPState::SynSent
+                                   ? (flags & TCPFlags::ACK) && ackNum == conn->sendNext
+                                   : seqNum == conn->recvNext;
+            if (exact)
+                conn->state = TCPState::Closed;
+            else if (conn->state != TCPState::SynSent && seqNum - conn->recvNext < conn->recvWindow)
+                sendSegment(conn, TCPFlags::ACK, nullptr, 0); // a real peer replies with an exact reset
             return;
         }
 

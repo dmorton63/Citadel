@@ -57,10 +57,10 @@ class Client:
         self.seq = port * 1000
         self.ack = 0
 
-    def send(self, flags: int, data: bytes = b"") -> None:
+    def send(self, flags: int, data: bytes = b"", corrupt: bool = False) -> None:
         header = struct.pack(">HHIIBBHHH", self.port, PORT, self.seq, self.ack,
                              5 << 4, flags, 8192, 0, 0)
-        value = tcp_checksum(SERVER_IP, GUEST_IP, header + data)
+        value = tcp_checksum(SERVER_IP, GUEST_IP, header + data) ^ corrupt
         segment = header[:16] + struct.pack(">H", value) + header[18:] + data
         ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(segment), 0, 0, 64, 6, 0,
                          SERVER_IP, GUEST_IP)
@@ -102,6 +102,22 @@ class Client:
         self.ack = iss + 1
         self.send(ACK)
 
+    def corrupt_and_forged(self) -> None:
+        """Neither a corrupted segment nor a blind reset may affect the connection."""
+        start = self.seq
+        self.send(PSH | ACK, b"junk", corrupt=True)
+        self.seq = start + 100000
+        self.send(RST)
+        self.seq = start + 1
+        self.send(RST)  # in the window, so the guest asks for an exact one
+        self.seq = start
+        self.expect(ACK)
+        try:
+            extra = self.peer.port_queue(self.port).get(timeout=1)
+        except queue.Empty:
+            return
+        raise RuntimeError(f"port {self.port}: unexpected reply with flags {extra[0]:#x}")
+
     def exchange(self, data: bytes) -> None:
         """Send `data`, check the echo, then complete the close the guest starts."""
         self.send(PSH | ACK, data)
@@ -134,6 +150,8 @@ def main() -> int:
         first.connect()
         second.connect()
         print("PASS: one listener completes two handshakes")
+        first.corrupt_and_forged()
+        print("PASS: corrupted data and forged resets are refused")
         second.exchange(b"second")
         first.exchange(b"first")
         print("PASS: each connection echoes its own data and closes")

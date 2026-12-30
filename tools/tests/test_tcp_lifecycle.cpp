@@ -99,8 +99,27 @@ static IPv4Address peerAddress()
     return address;
 }
 
+static QC::u16 checksumOf(const std::vector<QC::u8> &packet, IPv4Address source, IPv4Address destination)
+{
+    std::vector<QC::u8> bytes(12);
+    std::memcpy(bytes.data(), source.octets, 4);
+    std::memcpy(bytes.data() + 4, destination.octets, 4);
+    bytes[9] = 6;
+    bytes[10] = static_cast<QC::u8>(packet.size() >> 8);
+    bytes[11] = static_cast<QC::u8>(packet.size());
+    bytes.insert(bytes.end(), packet.begin(), packet.end());
+    bytes.resize((bytes.size() + 1) & ~std::size_t{1});
+
+    QC::u32 sum = 0;
+    for (std::size_t i = 0; i < bytes.size(); i += 2)
+        sum += (bytes[i] << 8) | bytes[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    return static_cast<QC::u16>(~sum);
+}
+
 static void deliver(QC::u16 peerPort, QC::u16 localPort, QC::u8 flags, QC::u32 seq, QC::u32 ack,
-                    const std::string &data = "")
+                    const std::string &data = "", bool corrupt = false)
 {
     std::vector<QC::u8> packet(sizeof(TCPHeader) + data.size());
     auto *header = reinterpret_cast<TCPHeader *>(packet.data());
@@ -111,7 +130,10 @@ static void deliver(QC::u16 peerPort, QC::u16 localPort, QC::u8 flags, QC::u32 s
     header->dataOffset = 5 << 4;
     header->flags = flags;
     std::memcpy(packet.data() + sizeof(TCPHeader), data.data(), data.size());
-    g_tcp.receivePacket(peerAddress(), packet.data(), packet.size());
+    header->checksum = swap16(checksumOf(packet, peerAddress(), IPv4Address{}));
+    if (corrupt)
+        packet.back() ^= 1;
+    g_tcp.receivePacket(peerAddress(), IPv4Address{}, packet.data(), packet.size());
 }
 
 static QC::usize connectionCount()
@@ -242,8 +264,47 @@ static void testPassiveCloseIsReaped()
     assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
 }
 
+static void testCorruptAndForgedSegments()
+{
+    TCPConnection *listener = g_tcp.listen(80);
+    g_sent.clear();
+    deliver(5000, 80, SYN, 100, 0, "", true);
+    assert(g_sent.empty() && connectionCount() == 1);
+
+    const QC::u32 next = handshake(5000);
+    TCPConnection *conn = g_tcp.accept(listener);
+    g_sent.clear();
+    deliver(5000, 80, ACK | PSH, 101, next, "odd", true);
+    char byte;
+    assert(g_sent.empty() && g_tcp.receive(conn, &byte, 1) == 0);
+
+    // Far outside the window: ignored. Inside it but inexact: challenged.
+    deliver(5000, 80, RST, 101 + conn->recvWindow, 0);
+    deliver(5000, 80, RST, 100, 0);
+    assert(g_sent.empty() && conn->state == TCPState::Established);
+    deliver(5000, 80, RST, 102, 0);
+    assert(g_sent.size() == 1 && g_sent[0].flags == ACK && g_sent[0].ack == 101);
+    assert(conn->state == TCPState::Established);
+    deliver(5000, 80, RST, 101, 0);
+    assert(conn->state == TCPState::Closed);
+
+    // Before the handshake completes, only the acknowledgement proves the sender.
+    TCPConnection *out = g_tcp.connect(peerAddress(), 80);
+    deliver(80, out->localPort, RST, 0, 0);
+    deliver(80, out->localPort, RST | ACK, 0, out->sendNext + 1);
+    assert(out->state == TCPState::SynSent);
+    deliver(80, out->localPort, RST | ACK, 0, out->sendNext);
+    assert(out->state == TCPState::Closed);
+
+    g_tcp.drop(out);
+    g_tcp.drop(conn);
+    g_tcp.close(listener);
+    assert(connectionCount() == 0 && g_ports.empty() && g_allocations == 0);
+}
+
 int main()
 {
+    testCorruptAndForgedSegments();
     testListenAndAccept();
     testBacklogAndReset();
     testActiveCloseIsReaped();

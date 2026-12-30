@@ -192,7 +192,7 @@ namespace QNet
         QC::isize receive(TCPConnection *conn, void *buffer, QC::usize length);
 
         // Packet handling
-        void receivePacket(IPv4Address source, const void *data, QC::usize length);
+        void receivePacket(IPv4Address source, IPv4Address destination, const void *data, QC::usize length);
 
     private:
         void pushEvent(TCPEvent::Dir dir, IPv4Address addr,

@@ -245,7 +245,7 @@ namespace QNet
                 }
             }
             ++m_guardStats.tcpAccepted;
-            Stack::instance().tcp()->receivePacket(header->source, payload, payloadLen);
+            Stack::instance().tcp()->receivePacket(header->source, header->destination, payload, payloadLen);
             break;
 
         case static_cast<QC::u8>(Protocol::UDP):

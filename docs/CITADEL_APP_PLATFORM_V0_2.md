@@ -245,6 +245,10 @@ most 8 that have not yet been accepted. `TCP::close` hands the connection back
 to TCP, which frees it when the FIN exchange ends or after 10 seconds; callers
 must not use the pointer afterwards. Unacknowledged FINs are not retransmitted.
 
+Received segments with a bad checksum are dropped. A reset closes a connection
+only if it carries the expected sequence number (in SynSent, if it acknowledges
+the SYN); another in-window reset is answered with an ACK.
+
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with
 the scripted peer and checks two concurrent handshakes, a repeated SYN, echo and
