@@ -238,7 +238,8 @@ from the kernel generator, which has only timestamp jitter without a TPM.
 Each UDP binding queues at most 32 unread datagrams and drops later arrivals.
 `UDP::receive` flags a datagram cut to fit the caller's buffer, and inbound
 traffic is accepted only within 30 seconds of activity on an outbound flow.
-`QNet::Socket::recvFrom` does not yet report truncation.
+`UDP::receive` and `QNet::Socket::recvFrom` report truncation through an optional
+boolean flag. Process socket views expose the same flag after a datagram read.
 
 A TCP listener stays in Listen and creates one connection per SYN, holding at
 most 8 that have not yet been accepted. `TCP::close` hands the connection back

@@ -151,6 +151,7 @@ namespace QNet
 
     QC::isize Socket::recv(void *buffer, QC::usize length)
     {
+        m_receiveTruncated = false;
         if (!m_connected && m_type == SocketType::Stream)
             return -1;
 
@@ -162,7 +163,12 @@ namespace QNet
             return Stack::instance().tcp()->receive(m_tcpConn, buffer, length);
 
         case SocketType::Datagram:
-            return recvFrom(nullptr, buffer, length);
+        {
+            bool truncated = false;
+            const QC::isize count = recvFrom(nullptr, buffer, length, &truncated);
+            m_receiveTruncated = truncated;
+            return count;
+        }
 
         default:
             return -1;
@@ -196,8 +202,11 @@ namespace QNet
         return static_cast<QC::isize>(length);
     }
 
-    QC::isize Socket::recvFrom(SocketAddress *source, void *buffer, QC::usize length)
+    QC::isize Socket::recvFrom(SocketAddress *source, void *buffer, QC::usize length,
+                               bool *truncated)
     {
+        if (truncated)
+            *truncated = false;
         if (m_type != SocketType::Datagram || !m_udpBinding)
             return -1;
 
@@ -205,7 +214,7 @@ namespace QNet
         QC::u16 srcPort;
 
         QC::isize result = Stack::instance().udp()->receive(
-            m_udpBinding, buffer, length, &srcAddr, &srcPort);
+            m_udpBinding, buffer, length, &srcAddr, &srcPort, truncated);
 
         if (result > 0 && source)
         {

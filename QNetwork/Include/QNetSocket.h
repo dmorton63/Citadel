@@ -55,7 +55,8 @@ namespace QNet
 
         // Datagram (UDP)
         QC::isize sendTo(const SocketAddress &dest, const void *data, QC::usize length);
-        QC::isize recvFrom(SocketAddress *source, void *buffer, QC::usize length);
+        QC::isize recvFrom(SocketAddress *source, void *buffer, QC::usize length,
+                           bool *truncated = nullptr);
 
         // Control
         QC::Status shutdown(bool read, bool write);
@@ -69,6 +70,8 @@ namespace QNet
         bool isConnected() const { return m_connected; }
         bool isBound() const { return m_bound; }
         bool isListening() const { return m_listening; }
+        bool receiveTruncated() const { return m_receiveTruncated; }
+        void clearReceiveTruncated() { m_receiveTruncated = false; }
         SocketType type() const { return m_type; }
 
         // Address info
@@ -80,6 +83,7 @@ namespace QNet
         bool m_bound;
         bool m_connected;
         bool m_listening;
+        bool m_receiveTruncated = false;
 
         SocketAddress m_localAddr;
         SocketAddress m_remoteAddr;

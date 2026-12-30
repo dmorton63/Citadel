@@ -11,6 +11,7 @@ namespace QK::App
         QC::u32 ownerPid = 0;
         QNet::SocketType type = QNet::SocketType::Raw;
         bool used = false;
+        bool receiveTruncated = false;
     };
 
     class NetManager

@@ -221,8 +221,11 @@ namespace QK::App
             const SocketSlot& slot = m_slots[i];
             if (!slot.used || slot.handle != handle)
                 continue;
-            out = {handle, slot.ownerPid,
-                   slot.type != QNet::SocketType::Raw ? slot.type : QNet::SocketType::Raw, true};
+            out.handle = handle;
+            out.ownerPid = slot.ownerPid;
+            out.type = slot.type != QNet::SocketType::Raw ? slot.type : QNet::SocketType::Raw;
+            out.used = true;
+            out.receiveTruncated = slot.socket ? slot.socket->receiveTruncated() : false;
             return true;
         }
         return false;
