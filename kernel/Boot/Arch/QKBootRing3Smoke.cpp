@@ -16,6 +16,7 @@ extern "C"
     extern const QC::u8 QKRing3SmokeCode[];
     extern const QC::u8 QKRing3SmokeAfterFirst[];
     extern const QC::u8 QKRing3SmokeAfterSecond[];
+    extern const QC::u8 QKRing3SmokeAfterThird[];
     extern const QC::u8 QKRing3SmokeCodeEnd[];
 }
 
@@ -52,14 +53,20 @@ namespace
         const QC::VirtAddr stackEnd = stackBegin + sizeof(g_entryStack);
         const bool first = g_calls == 0;
         const bool second = g_calls == 1;
-        const bool valid = (first || second) &&
+        const bool third = g_calls == 2;
+        const bool valid = (first || second || third) &&
             frameAddress >= stackBegin && frameAddress <= stackEnd - sizeof(*frame) &&
             frame->vector == kSyscallVector && frame->errorCode == 0 &&
             frame->cs == QArch::GDT::USER_CODE && frame->ss == QArch::GDT::USER_DATA &&
             frame->rsp == kStackTop && frame->rbx == 0x1234 && frame->rbp == 0x5678 &&
-            frame->rdi == 0x1111 && frame->rsi == 0x2222 &&
-            frame->rip == userRip(first ? QKRing3SmokeAfterFirst : QKRing3SmokeAfterSecond) &&
-            frame->rax == (first ? QK::Syscall::Id::ProcessSelf : 0xffff) &&
+            ((third) ? (frame->rdi == 0 && frame->rsi == 0 && frame->rdx == 0 && frame->rcx == 1)
+                     : (frame->rdi == 0x1111 && frame->rsi == 0x2222)) &&
+            frame->rip == userRip(first ? QKRing3SmokeAfterFirst :
+                                         second ? QKRing3SmokeAfterSecond :
+                                         QKRing3SmokeAfterThird) &&
+            frame->rax == (first ? QK::Syscall::Id::ProcessSelf :
+                           second ? 0xffff :
+                           QK::Syscall::Id::NetRecv) &&
             ((frame->rflags & 0x400) != 0) == first;
         g_frameValid = g_frameValid && valid;
         ++g_calls;
@@ -139,7 +146,7 @@ bool QKBootRunRing3Smoke()
                     QC_LOG_FATAL("Ring3Smoke", "Could not restore kernel address space");
                     stop();
                 }
-                ok = result == 0 && g_calls == 2 && g_frameValid;
+                ok = result == 0 && g_calls == 3 && g_frameValid;
             }
             if (!idt.setEntry(kSyscallVector, 0, 0, 0) ||
                 !idt.setEntry(kExitVector, 0, 0, 0))

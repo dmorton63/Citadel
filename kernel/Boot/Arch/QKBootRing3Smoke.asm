@@ -57,6 +57,7 @@ QKRing3SmokeExit:
 global QKRing3SmokeCode
 global QKRing3SmokeAfterFirst
 global QKRing3SmokeAfterSecond
+global QKRing3SmokeAfterThird
 global QKRing3SmokeCodeEnd
 QKRing3SmokeCode:
     mov rbx, 0x1234
@@ -89,6 +90,15 @@ QKRing3SmokeAfterFirst:
     int 0x80
 QKRing3SmokeAfterSecond:
     cmp rax, -3
+    jne smoke_probe_fail
+    mov rax, 0x0707
+    xor rdi, rdi
+    xor rsi, rsi
+    xor rdx, rdx
+    mov rcx, 1
+    int 0x80
+QKRing3SmokeAfterThird:
+    cmp rax, -14
     jne smoke_probe_fail
     xor ebx, ebx
     jmp smoke_probe_exit
