@@ -7724,9 +7724,28 @@ namespace QK::CmdCenter
                 if (!readToken(p, tok, sizeof(tok)))
                     break;
 
-                QC::u32 v = 0;
-                if (parseU32(tok, v))
+                bool numeric = true;
+                for (const char *digit = tok; *digit; ++digit)
                 {
+                    if (*digit < '0' || *digit > '9')
+                    {
+                        numeric = false;
+                        break;
+                    }
+                }
+
+                if (numeric)
+                {
+                    QC::u32 v = 0;
+                    for (const char *digit = tok; *digit; ++digit)
+                    {
+                        if (v > 60000 / 10)
+                        {
+                            v = 60001;
+                            break;
+                        }
+                        v = v * 10 + static_cast<QC::u32>(*digit - '0');
+                    }
                     if (v < 100 || v > 60000)
                     {
                         ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");

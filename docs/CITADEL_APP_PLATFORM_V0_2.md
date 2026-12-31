@@ -274,6 +274,8 @@ temporarily unavailable reads.
 HTTP/1.1 GET and optionally streams the response body to a VFS file. The save
 path follows the active terminal session and is subject to the normal
 `/system`, `/PROD`, `/shared`, and mounted-volume write permissions.
+Run `python3 tools/httpget_qemu_smoke.py` after building the ISO to test both
+save forms against an isolated local HTTP server.
 
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with
