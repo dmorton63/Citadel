@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -29,6 +30,11 @@
 
 namespace
 {
+static_assert(sizeof(QK::Syscall::NetRecvMetadata) == 16);
+static_assert(offsetof(QK::Syscall::NetRecvMetadata, received) == 0);
+static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourceIp) == 8);
+static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourcePort) == 12);
+static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
     constexpr QC::PhysAddr kPhysicalBase = 0x100000;
     constexpr QC::usize kPhysicalPages = 128;
     constexpr QC::usize kPayload = 160;

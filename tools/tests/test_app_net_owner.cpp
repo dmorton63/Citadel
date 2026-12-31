@@ -36,6 +36,15 @@ int main()
     assert(net.recv(8, streamHandle, &receivedByte, 1, received) == QC::Status::InvalidParam);
     assert(net.send(7, streamHandle, &byte, 1, sent) == QC::Status::Success);
     assert(sent == 1);
+    QNet::SocketAddress source{};
+    bool truncated = false;
+    received = 99;
+    assert(net.recv(7, streamHandle, &receivedByte, 1, received, source, truncated) ==
+           QC::Status::Success);
+    assert(received == 0);
+    assert(source.address.value == 0);
+    assert(source.port == 0);
+    assert(!truncated);
     assert(net.close(8, streamHandle) == QC::Status::InvalidParam);
     assert(net.close(7, streamHandle) == QC::Status::Success);
     assert(net.close(7, streamHandle) == QC::Status::NotFound);
