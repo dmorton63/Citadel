@@ -16,6 +16,19 @@ namespace QK::Syscall
         QC::u8 reserved;
     };
 
+    inline NetRecvMetadata makeNetRecvMetadata(QC::u64 received,
+                                               QC::u32 sourceIp,
+                                               QC::u16 sourcePort,
+                                               bool truncated)
+    {
+        NetRecvMetadata metadata{};
+        metadata.received = received;
+        metadata.sourceIp = sourceIp;
+        metadata.sourcePort = sourcePort;
+        metadata.truncated = truncated ? 1 : 0;
+        return metadata;
+    }
+
     using Handle = QC::u64;
     using Pid = QC::u64;
     using Tid = QC::u64;

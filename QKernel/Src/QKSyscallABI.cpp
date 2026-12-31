@@ -724,11 +724,8 @@ namespace QK::Syscall
             {
                 if ((a3 & 1u) != 0)
                 {
-                    NetRecvMetadata metadata{};
-                    metadata.received = received;
-                    metadata.sourceIp = source.address.value;
-                    metadata.sourcePort = source.port;
-                    metadata.truncated = truncated ? 1 : 0;
+                    NetRecvMetadata metadata = makeNetRecvMetadata(
+                        received, source.address.value, source.port, truncated);
                     if (Memory::VMM::instance().copyToUser(
                             Memory::VMM::instance().currentAddressSpace(),
                             static_cast<QC::VirtAddr>(a4), &metadata,

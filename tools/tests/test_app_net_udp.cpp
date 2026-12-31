@@ -111,6 +111,12 @@ int main()
     static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourceIp) == 8);
     static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourcePort) == 12);
     static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
+    const QK::Syscall::NetRecvMetadata metadata =
+        QK::Syscall::makeNetRecvMetadata(3, 0x0202000A, 53, true);
+    assert(metadata.received == 3);
+    assert(metadata.sourceIp == 0x0202000A);
+    assert(metadata.sourcePort == 53);
+    assert(metadata.truncated == 1);
 
     auto &net = QK::App::NetManager::instance();
     QC::u64 handle = 0;
