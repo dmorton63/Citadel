@@ -216,6 +216,20 @@ namespace
         pollAt(start + kLeaseMs);
         assert(g_sent.empty() && currentAddress() == 0x6302000Au);
     }
+
+    void reportsTimeLeft()
+    {
+        const QC::u64 start = adopt();
+        pollAt(start + 400 * 1000);
+        QNet::DHCPv4LeaseKeeper::Status status{};
+        assert(keeper().status(status));
+        assert(status.server.value == kServer && status.remainingSec == 600 && !status.lost);
+
+        pollAt(start + kLeaseMs);
+        assert(keeper().status(status) && status.lost && status.remainingSec == 0);
+        keeper().stop();
+        assert(!keeper().status(status));
+    }
 }
 
 int main()
@@ -224,6 +238,7 @@ int main()
     rebindsThenExpiresAndRediscovers();
     nakDropsAddress();
     manualAddressStopsRenewal();
+    reportsTimeLeft();
     std::cout << "dhcp lease tests passed\n";
     return 0;
 }

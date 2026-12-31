@@ -295,7 +295,8 @@ for a lease for up to 8 seconds after the 750 ms boot wait, so a slow link does
 not delay startup. An applied lease (from boot or `ip dhcp`) is renewed by
 unicast at half its lease time, rebound by broadcast at seven eighths, and on
 expiry or DHCPNAK the address is cleared and a new one requested; `ip set` with
-a different address ends this. In terminal mode, time and therefore renewal
+a different address ends this. `ip` shows the DHCP server and the seconds left
+on the lease. In terminal mode, time and therefore renewal
 advance only between commands. DHCP relay support remains pending.
 
 IPC channels are kernel-owned bounded byte queues. `IpcChannelCreate` creates

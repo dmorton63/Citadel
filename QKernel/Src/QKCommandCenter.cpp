@@ -7339,6 +7339,18 @@ namespace QK::CmdCenter
             writeKeyValue(ctx, "gw", gwBuf);
             writeKeyValue(ctx, "dns", dnsBuf);
             writeKeyValue(ctx, "mac", macBuf);
+
+            QNet::DHCPv4LeaseKeeper::Status lease{};
+            if (QNet::DHCPv4LeaseKeeper::instance().status(lease))
+            {
+                char serverBuf[32];
+                ipv4ToString(lease.server, serverBuf, sizeof(serverBuf));
+                writeKeyValue(ctx, "dhcp_server", serverBuf);
+                if (lease.lost)
+                    writeKeyValue(ctx, "lease", "lost; requesting a new one");
+                else
+                    writeKeyValueU32(ctx, "lease_left_sec", lease.remainingSec);
+            }
             return true;
         }
 

@@ -103,6 +103,15 @@ namespace QNet
         // Stops tracking if the address was changed by hand.
         Event poll(QC::u64 nowMs);
 
+        struct Status
+        {
+            IPv4Address server{};
+            QC::u32 remainingSec = 0;
+            bool lost = false; // expired or refused; a new lease is being requested
+        };
+        // False when no expiring lease is tracked. Time is as of the last poll.
+        bool status(Status &out) const;
+
     private:
         DHCPv4Client m_client;
         DHCPv4Lease m_lease{};
@@ -114,6 +123,7 @@ namespace QNet
         QC::u64 m_nextAttemptMs = 0;
         QC::u64 m_attemptEndMs = 0;
         QC::u64 m_nextPollMs = 0;
+        QC::u64 m_nowMs = 0;
 
         void lose(QC::u64 nowMs);
     };

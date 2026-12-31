@@ -675,11 +675,29 @@ namespace QNet
         m_nextAttemptMs = nowMs + 1000;
     }
 
+    bool DHCPv4LeaseKeeper::status(Status &out) const
+    {
+        if (!m_active)
+            return false;
+
+        const QC::u64 expiryMs = m_obtainedMs + static_cast<QC::u64>(m_lease.leaseTimeSec) * 1000;
+        out.server = m_lease.serverId;
+        out.lost = m_lost;
+        if (m_lost)
+            out.remainingSec = 0;
+        else if (m_stampPending)
+            out.remainingSec = m_lease.leaseTimeSec;
+        else
+            out.remainingSec = expiryMs > m_nowMs ? static_cast<QC::u32>((expiryMs - m_nowMs) / 1000) : 0;
+        return true;
+    }
+
     DHCPv4LeaseKeeper::Event DHCPv4LeaseKeeper::poll(QC::u64 nowMs)
     {
         if (!m_active || nowMs < m_nextPollMs)
             return Event::None;
         m_nextPollMs = nowMs + 10;
+        m_nowMs = nowMs;
 
         const QC::u64 leaseMs = static_cast<QC::u64>(m_lease.leaseTimeSec) * 1000;
         if (m_stampPending)
