@@ -211,6 +211,20 @@ target_include_directories(test_app_net_owner PRIVATE
 )
 add_test(NAME app_net_owner COMMAND test_app_net_owner)
 
+add_executable(test_app_net_udp
+    tools/tests/test_app_net_udp.cpp
+    QKernel/Src/QKAppNet.cpp
+    QNetwork/Src/QNetSocket.cpp
+)
+target_include_directories(test_app_net_udp PRIVATE
+    QCCore/Include
+    QKernel/Include
+    QKMemory/Include
+    QNetwork/Include
+    QEvent/Include
+)
+add_test(NAME app_net_udp COMMAND test_app_net_udp)
+
 add_executable(test_dns_packet
     tools/tests/test_dns_packet.cpp
 )
