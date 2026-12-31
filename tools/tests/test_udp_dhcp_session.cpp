@@ -53,6 +53,10 @@ static void testQueueLimitAndTruncation()
     datagram.length = sizeof(payload);
     QC::u8 out[4] = {};
     bool truncated = false;
+    datagram.source.value = 0x0202000A;
+    datagram.sourcePort = 53;
+    assert(datagram.source.value == 0x0202000A);
+    assert(datagram.sourcePort == 53);
     assert(QNet::copyDatagram(datagram, out, 3, &truncated) == 3 && truncated && out[3] == 0);
     assert(QNet::copyDatagram(datagram, out, 4, &truncated) == 4 && !truncated && out[3] == 4);
 }
