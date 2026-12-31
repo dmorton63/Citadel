@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <deque>
 #include <iostream>
@@ -9,6 +10,7 @@
 
 #include "QKAppNet.h"
 #include "QKMemHeap.h"
+#include "QKSyscallABI.h"
 #include "QNetSocket.h"
 #include "QNetStack.h"
 #include "QNetUDP.h"
@@ -105,6 +107,11 @@ namespace QK::Memory
 
 int main()
 {
+    static_assert(sizeof(QK::Syscall::NetRecvMetadata) == 16);
+    static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourceIp) == 8);
+    static_assert(offsetof(QK::Syscall::NetRecvMetadata, sourcePort) == 12);
+    static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
+
     auto &net = QK::App::NetManager::instance();
     QC::u64 handle = 0;
     assert(net.create(42, QNet::SocketType::Datagram, handle) == QC::Status::Success);
