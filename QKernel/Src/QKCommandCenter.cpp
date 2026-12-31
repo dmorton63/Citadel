@@ -7714,6 +7714,8 @@ namespace QK::CmdCenter
             char saveArg[256];
             QC::String::memset(saveArg, 0, sizeof(saveArg));
             bool hadExplicitPath = false;
+            bool hadTimeout = false;
+            bool hadSave = false;
 
             while (p)
             {
@@ -7730,7 +7732,13 @@ namespace QK::CmdCenter
                         ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
                         return true;
                     }
+                    if (hadTimeout)
+                    {
+                        ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
+                        return true;
+                    }
                     timeoutMs = v;
+                    hadTimeout = true;
                 }
                 else if (streqIgnoreCase(tok, "keep"))
                 {
@@ -7738,11 +7746,17 @@ namespace QK::CmdCenter
                 }
                 else if (streqIgnoreCase(tok, "save"))
                 {
+                    if (hadSave)
+                    {
+                        ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
+                        return true;
+                    }
                     if (!readToken(p, saveArg, sizeof(saveArg)))
                     {
                         ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
                         return true;
                     }
+                    hadSave = true;
                 }
                 else if (!hadExplicitPath)
                 {
