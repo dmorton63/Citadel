@@ -928,6 +928,7 @@ namespace
         QNet::Stack::instance().ip()->setSubnetMask(g_dhcpLease.subnetMask);
         QNet::Stack::instance().ip()->setGateway(g_dhcpLease.gateway);
         QNet::Stack::instance().ip()->setDnsServer(g_dhcpLease.dnsServer);
+        QNet::DHCPv4LeaseKeeper::instance().adopt(g_dhcpLease);
 
         g_Log("DHCPv4 lease acquired: ip=");
         logIPv4(g_dhcpLease.address);
@@ -2141,6 +2142,8 @@ namespace QK::Boot::Desktop
 
             QKDrv::Manager::instance().poll();
             PollDhcpBackground();
+            // Drives ARP, TCP retransmission and DHCP lease renewal while idle.
+            QNet::Stack::instance().poll(QDrv::Timer::instance().milliseconds());
             if (firstDriverPoll)
             {
                 g_Log("Desktop runtime: first driver poll completed\r\n");

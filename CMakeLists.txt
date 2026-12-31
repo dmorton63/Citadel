@@ -225,6 +225,16 @@ target_include_directories(test_app_net_udp PRIVATE
 )
 add_test(NAME app_net_udp COMMAND test_app_net_udp)
 
+add_executable(test_dhcp_lease
+    tools/tests/test_dhcp_lease.cpp
+    QNetwork/Src/QNetDHCP.cpp
+)
+target_include_directories(test_dhcp_lease PRIVATE
+    QCCore/Include
+    QNetwork/Include
+)
+add_test(NAME dhcp_lease COMMAND test_dhcp_lease)
+
 add_executable(test_dns_packet
     tools/tests/test_dns_packet.cpp
 )

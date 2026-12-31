@@ -292,8 +292,11 @@ ordinary outbound UDP session match. The client has bounded poll-count
 DISCOVER/REQUEST retransmits and converts BOOTP `yiaddr` from network byte
 order to the IPv4 address representation. At boot, the desktop loop keeps polling
 for a lease for up to 8 seconds after the 750 ms boot wait, so a slow link does
-not delay startup. Renew/rebind timers and DHCP relay
-support remain pending.
+not delay startup. An applied lease (from boot or `ip dhcp`) is renewed by
+unicast at half its lease time, rebound by broadcast at seven eighths, and on
+expiry or DHCPNAK the address is cleared and a new one requested; `ip set` with
+a different address ends this. In terminal mode, time and therefore renewal
+advance only between commands. DHCP relay support remains pending.
 
 IPC channels are kernel-owned bounded byte queues. `IpcChannelCreate` creates
 receive/transmit handles for an active process, `IpcSend` copies a bounded

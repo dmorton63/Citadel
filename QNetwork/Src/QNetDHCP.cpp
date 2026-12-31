@@ -103,12 +103,12 @@ namespace QNet
         {
             if (!outHostU32 || length < 4)
                 return false;
-            QC::u32 be = 0;
-            be |= (static_cast<QC::u32>(data[0]) << 24);
-            be |= (static_cast<QC::u32>(data[1]) << 16);
-            be |= (static_cast<QC::u32>(data[2]) << 8);
-            be |= (static_cast<QC::u32>(data[3]) << 0);
-            *outHostU32 = ntohl(be);
+            QC::u32 host = 0;
+            host |= (static_cast<QC::u32>(data[0]) << 24);
+            host |= (static_cast<QC::u32>(data[1]) << 16);
+            host |= (static_cast<QC::u32>(data[2]) << 8);
+            host |= (static_cast<QC::u32>(data[3]) << 0);
+            *outHostU32 = host;
             return true;
         }
 
@@ -195,6 +195,8 @@ namespace QNet
         m_pollCount = 0;
         m_discoverRetries = 0;
         m_requestRetries = 0;
+        m_renewing = false;
+        m_rebinding = false;
     }
 
     bool DHCPv4Client::macLooksValid() const
@@ -228,7 +230,7 @@ namespace QNet
         return true;
     }
 
-    QC::Status DHCPv4Client::begin()
+    QC::Status DHCPv4Client::bindPort()
     {
         reset();
 
@@ -247,8 +249,36 @@ namespace QNet
 
         // Bump transaction id each run.
         m_xid += 0x01010101u;
+        return QC::Status::Success;
+    }
 
-        QC::Status st = sendDiscover();
+    QC::Status DHCPv4Client::beginRenew(const DHCPv4Lease &lease, bool rebind)
+    {
+        QC::Status st = bindPort();
+        if (st != QC::Status::Success)
+            return st;
+
+        m_renewing = true;
+        m_rebinding = rebind;
+        m_offeredAddr = lease.address;
+        m_serverId = lease.serverId;
+        // Kept unless the reply overrides them.
+        m_subnetMask = lease.subnetMask;
+        m_gateway = lease.gateway;
+        m_dnsServer = lease.dnsServer;
+
+        st = sendRequest();
+        m_state = st == QC::Status::Success ? State::RequestSent : State::Failed;
+        return st;
+    }
+
+    QC::Status DHCPv4Client::begin()
+    {
+        QC::Status st = bindPort();
+        if (st != QC::Status::Success)
+            return st;
+
+        st = sendDiscover();
         if (st != QC::Status::Success)
         {
             m_state = State::Failed;
@@ -346,10 +376,11 @@ namespace QNet
         yiaddr.octets[1] = yiaddrBytes[1];
         yiaddr.octets[2] = yiaddrBytes[2];
         yiaddr.octets[3] = yiaddrBytes[3];
-        if (yiaddr.value == 0)
+        // A NAK carries no address.
+        if (yiaddr.value == 0 && msgType != DHCPNAK)
             return false;
 
-        if (msgType == DHCPOFFER)
+        if (msgType == DHCPOFFER && m_state == State::DiscoverSent)
         {
             m_offeredAddr = yiaddr;
             m_state = State::OfferReceived;
@@ -363,7 +394,7 @@ namespace QNet
             return false;
         }
 
-        if (msgType == DHCPACK)
+        if (msgType == DHCPACK && m_state == State::RequestSent)
         {
             m_discoverRetries = 0;
             m_requestRetries = 0;
@@ -401,7 +432,7 @@ namespace QNet
             return true;
         }
 
-        if (msgType == DHCPNAK)
+        if (msgType == DHCPNAK && m_state == State::RequestSent)
         {
             m_state = State::Failed;
             return false;
@@ -542,11 +573,13 @@ namespace QNet
 
     QC::Status DHCPv4Client::sendRequest()
     {
-        if (m_offeredAddr.value == 0 || m_serverId.value == 0)
+        if (m_offeredAddr.value == 0 || (!m_renewing && m_serverId.value == 0))
             return QC::Status::Error;
 
-        IPv4Address broadcast{};
-        broadcast.value = 0xFFFFFFFFu;
+        IPv4Address destination{};
+        destination.value = 0xFFFFFFFFu;
+        if (m_renewing && !m_rebinding && m_serverId.value != 0)
+            destination = m_serverId;
 
         QC::u8 packet[320];
         memset(packet, 0, sizeof(packet));
@@ -558,7 +591,9 @@ namespace QNet
         bootp->hops = 0;
         bootp->xid = htonl(m_xid);
         bootp->secs = htons(0);
-        bootp->flags = htons(0x8000);
+        bootp->flags = htons(m_renewing ? 0 : 0x8000);
+        if (m_renewing)
+            bootp->ciaddr = m_offeredAddr.value;
 
         const MACAddress mac = Stack::instance().ethernet()->macAddress();
         for (int i = 0; i < 6; ++i)
@@ -581,8 +616,12 @@ namespace QNet
 
         PutOptionU16BE(opt, OPT_MAX_MSG_SIZE, 576);
 
-        PutOptionIPv4(opt, OPT_REQ_IP, m_offeredAddr);
-        PutOptionIPv4(opt, OPT_SERVER_ID, m_serverId);
+        // RFC 2131 4.3.2: renewals identify the client by ciaddr instead.
+        if (!m_renewing)
+        {
+            PutOptionIPv4(opt, OPT_REQ_IP, m_offeredAddr);
+            PutOptionIPv4(opt, OPT_SERVER_ID, m_serverId);
+        }
         PutParamRequestList(opt);
         *opt++ = OPT_END;
 
@@ -592,7 +631,129 @@ namespace QNet
         if (used > sizeof(packet))
             used = sizeof(packet);
 
-        return Stack::instance().udp()->send(broadcast, DHCP_SERVER_PORT, DHCP_CLIENT_PORT, packet, used);
+        return Stack::instance().udp()->send(destination, DHCP_SERVER_PORT, DHCP_CLIENT_PORT, packet, used);
+    }
+
+    DHCPv4LeaseKeeper &DHCPv4LeaseKeeper::instance()
+    {
+        static DHCPv4LeaseKeeper keeper;
+        return keeper;
+    }
+
+    void DHCPv4LeaseKeeper::adopt(const DHCPv4Lease &lease)
+    {
+        suspend();
+        m_lease = lease;
+        m_lost = false;
+        // 0 means no lease time was sent; 0xFFFFFFFF means it never expires.
+        m_active = lease.leaseTimeSec != 0 && lease.leaseTimeSec != 0xFFFFFFFFu;
+        // Time is taken on the next poll; some callers run with a stopped clock.
+        m_stampPending = true;
+    }
+
+    void DHCPv4LeaseKeeper::suspend()
+    {
+        m_client.reset();
+        m_attempting = false;
+    }
+
+    void DHCPv4LeaseKeeper::stop()
+    {
+        suspend();
+        m_active = false;
+    }
+
+    void DHCPv4LeaseKeeper::lose(QC::u64 nowMs)
+    {
+        auto *ip = Stack::instance().ip();
+        ip->setAddress({});
+        ip->setSubnetMask({});
+        ip->setGateway({});
+        ip->setDnsServer({});
+        suspend();
+        m_lost = true;
+        m_nextAttemptMs = nowMs + 1000;
+    }
+
+    DHCPv4LeaseKeeper::Event DHCPv4LeaseKeeper::poll(QC::u64 nowMs)
+    {
+        if (!m_active || nowMs < m_nextPollMs)
+            return Event::None;
+        m_nextPollMs = nowMs + 10;
+
+        const QC::u64 leaseMs = static_cast<QC::u64>(m_lease.leaseTimeSec) * 1000;
+        if (m_stampPending)
+        {
+            m_stampPending = false;
+            m_obtainedMs = nowMs;
+            m_nextAttemptMs = nowMs + leaseMs / 2;
+        }
+
+        auto *ip = Stack::instance().ip();
+        if (ip->address().value != (m_lost ? 0u : m_lease.address.value))
+        {
+            stop();
+            return Event::None;
+        }
+
+        const QC::u64 rebindMs = m_obtainedMs + leaseMs / 8 * 7;
+        const QC::u64 expiryMs = m_obtainedMs + leaseMs;
+        if (!m_lost && nowMs >= expiryMs)
+        {
+            lose(nowMs);
+            return Event::Lost;
+        }
+
+        if (m_attempting)
+        {
+            DHCPv4Lease fresh{};
+            if (m_client.poll(&fresh))
+            {
+                ip->setAddress(fresh.address);
+                ip->setSubnetMask(fresh.subnetMask);
+                ip->setGateway(fresh.gateway);
+                ip->setDnsServer(fresh.dnsServer);
+                adopt(fresh);
+                return Event::Renewed;
+            }
+            if (m_client.rejected() && !m_lost)
+            {
+                lose(nowMs);
+                return Event::Lost;
+            }
+            if (m_client.rejected() || nowMs >= m_attemptEndMs)
+                suspend();
+            return Event::None;
+        }
+
+        if (nowMs < m_nextAttemptMs)
+            return Event::None;
+
+        const QC::Status status = m_lost ? m_client.begin() : m_client.beginRenew(m_lease, nowMs >= rebindMs);
+        if (status != QC::Status::Success)
+        {
+            m_client.reset();
+            m_nextAttemptMs = nowMs + 1000;
+            return Event::None;
+        }
+        m_attempting = true;
+        m_attemptEndMs = nowMs + 5000;
+
+        if (m_lost)
+        {
+            m_nextAttemptMs = nowMs + 10000;
+        }
+        else
+        {
+            // RFC 2131 4.4.5: wait half the remaining time, at least 60 s,
+            // without overshooting the next state change.
+            const QC::u64 boundary = nowMs < rebindMs ? rebindMs : expiryMs;
+            QC::u64 waitMs = (boundary - nowMs) / 2;
+            if (waitMs < 60000)
+                waitMs = 60000;
+            m_nextAttemptMs = waitMs < boundary - nowMs ? nowMs + waitMs : boundary;
+        }
+        return Event::None;
     }
 
 } // namespace QNet

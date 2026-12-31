@@ -2,10 +2,12 @@
 // Namespace: QNet
 
 #include "QNetStack.h"
+#include "QNetDHCP.h"
 #include "QNetEthernet.h"
 #include "QNetIP.h"
 #include "QNetTCP.h"
 #include "QNetUDP.h"
+#include "QCLogger.h"
 #include "QKRuntimeRegistries.h"
 #include "QKMsgBus.h"
 
@@ -140,6 +142,18 @@ namespace QNet
         if (m_tcp)
         {
             m_tcp->poll(nowMs);
+        }
+
+        switch (DHCPv4LeaseKeeper::instance().poll(nowMs))
+        {
+        case DHCPv4LeaseKeeper::Event::Renewed:
+            QC_LOG_INFO("QNetDHCP", "lease renewed");
+            break;
+        case DHCPv4LeaseKeeper::Event::Lost:
+            QC_LOG_WARN("QNetDHCP", "lease lost; requesting a new one");
+            break;
+        default:
+            break;
         }
     }
 

@@ -7276,6 +7276,7 @@ namespace QK::CmdCenter
                     }
 
                     QNet::DHCPv4Client dhcp;
+                    QNet::DHCPv4LeaseKeeper::instance().suspend(); // free port 68
                     if (dhcp.begin() != QC::Status::Success)
                     {
                         ctx.writeLine("ip: dhcp: begin failed");
@@ -7294,6 +7295,7 @@ namespace QK::CmdCenter
                             QNet::Stack::instance().ip()->setSubnetMask(lease.subnetMask);
                             QNet::Stack::instance().ip()->setGateway(lease.gateway);
                             QNet::Stack::instance().ip()->setDnsServer(lease.dnsServer);
+                            QNet::DHCPv4LeaseKeeper::instance().adopt(lease);
 
                             char ipBuf[32];
                             char maskBuf[32];
