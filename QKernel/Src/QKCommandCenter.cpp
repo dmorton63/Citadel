@@ -7700,7 +7700,7 @@ namespace QK::CmdCenter
             char host[256];
             if (!readToken(p, host, sizeof(host)))
             {
-                ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms]");
+                ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms] [keep] [save <path>]");
                 return true;
             }
 
@@ -7709,86 +7709,51 @@ namespace QK::CmdCenter
             QC::String::strncpy(path, "/", sizeof(path) - 1);
             path[sizeof(path) - 1] = '\0';
 
-            // Optional path OR timeout.
-            char tok[256];
-            QC::String::memset(tok, 0, sizeof(tok));
-            bool haveTok = readToken(p, tok, sizeof(tok));
-
             bool keep = false;
-
             QC::u32 timeoutMs = 7000;
-            if (haveTok)
+            char saveArg[256];
+            QC::String::memset(saveArg, 0, sizeof(saveArg));
+            bool hadExplicitPath = false;
+
+            while (p)
             {
+                char tok[256];
+                QC::String::memset(tok, 0, sizeof(tok));
+                if (!readToken(p, tok, sizeof(tok)))
+                    break;
+
                 QC::u32 v = 0;
                 if (parseU32(tok, v))
                 {
                     if (v < 100 || v > 60000)
                     {
-                        ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000]");
+                        ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
                         return true;
                     }
                     timeoutMs = v;
-
-                    // Optional: keep
-                    QC::String::memset(tok, 0, sizeof(tok));
-                    if (readToken(p, tok, sizeof(tok)))
+                }
+                else if (streqIgnoreCase(tok, "keep"))
+                {
+                    keep = true;
+                }
+                else if (streqIgnoreCase(tok, "save"))
+                {
+                    if (!readToken(p, saveArg, sizeof(saveArg)))
                     {
-                        if (streqIgnoreCase(tok, "keep"))
-                        {
-                            keep = true;
-                        }
-                        else
-                        {
-                            ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep]");
-                            return true;
-                        }
+                        ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
+                        return true;
                     }
+                }
+                else if (!hadExplicitPath)
+                {
+                    QC::String::strncpy(path, tok, sizeof(path) - 1);
+                    path[sizeof(path) - 1] = '\0';
+                    hadExplicitPath = true;
                 }
                 else
                 {
-                    // It's a path; read optional timeout next.
-                    QC::String::strncpy(path, tok, sizeof(path) - 1);
-                    path[sizeof(path) - 1] = '\0';
-
-                    // Optional: timeout
-                    QC::String::memset(tok, 0, sizeof(tok));
-                    if (readToken(p, tok, sizeof(tok)))
-                    {
-                        QC::u32 tv = 0;
-                        if (parseU32(tok, tv))
-                        {
-                            if (tv < 100 || tv > 60000)
-                            {
-                                ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep]");
-                                return true;
-                            }
-                            timeoutMs = tv;
-
-                            // Optional: keep
-                            QC::String::memset(tok, 0, sizeof(tok));
-                            if (readToken(p, tok, sizeof(tok)))
-                            {
-                                if (streqIgnoreCase(tok, "keep"))
-                                {
-                                    keep = true;
-                                }
-                                else
-                                {
-                                    ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep]");
-                                    return true;
-                                }
-                            }
-                        }
-                        else if (streqIgnoreCase(tok, "keep"))
-                        {
-                            keep = true;
-                        }
-                        else
-                        {
-                            ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep]");
-                            return true;
-                        }
-                    }
+                    ctx.writeLine("httpget: usage: httpget <host> [path] [timeout_ms 100..60000] [keep] [save <path>]");
+                    return true;
                 }
             }
 
@@ -7796,6 +7761,20 @@ namespace QK::CmdCenter
             {
                 ctx.writeLine("httpget: unavailable (no time/pump)");
                 return true;
+            }
+
+            char savePath[256];
+            QC::String::memset(savePath, 0, sizeof(savePath));
+            if (saveArg[0] != '\0')
+            {
+                Session *s = sessionFrom();
+                if (!resolvePath(s, saveArg, savePath, sizeof(savePath)))
+                {
+                    ctx.writeLine("httpget: invalid save path");
+                    return true;
+                }
+                if (!allowWriteToPath(savePath, ctx, "httpget"))
+                    return true;
             }
 
             QNet::IPv4Address dest{};
@@ -7895,6 +7874,10 @@ namespace QK::CmdCenter
             QC::String::memset(capture, 0, sizeof(capture));
             QC::usize capLen = 0;
             QC::u64 totalRx = 0;
+            QC::u64 saveBytes = 0;
+            QFS::File *saveFile = nullptr;
+            bool saveOpened = false;
+            bool saveFailed = false;
 
             auto findHeaderEnd = [&](const QC::u8 *buf, QC::usize len) -> QC::usize
             {
@@ -7908,8 +7891,238 @@ namespace QK::CmdCenter
                 return static_cast<QC::usize>(-1);
             };
 
+            auto asciiIgnoreCaseEqual = [](const QC::u8 *a, QC::usize aLen, const char *b) -> bool
+            {
+                if (!a || !b)
+                    return false;
+                QC::usize bLen = QC::String::strlen(b);
+                if (aLen != bLen)
+                    return false;
+                for (QC::usize i = 0; i < aLen; ++i)
+                {
+                    QC::u8 ac = a[i];
+                    QC::u8 bc = static_cast<QC::u8>(b[i]);
+                    if (ac >= 'A' && ac <= 'Z')
+                        ac = static_cast<QC::u8>(ac - 'A' + 'a');
+                    if (bc >= 'A' && bc <= 'Z')
+                        bc = static_cast<QC::u8>(bc - 'A' + 'a');
+                    if (ac != bc)
+                        return false;
+                }
+                return true;
+            };
+
+            auto headerContainsTransferEncoding = [&](const QC::u8 *buf, QC::usize headerEnd) -> bool
+            {
+                QC::usize pos = 0;
+                while (pos + 1 < headerEnd)
+                {
+                    while (pos < headerEnd && buf[pos] == '\r')
+                        ++pos;
+                    QC::usize lineEnd = pos;
+                    while (lineEnd + 1 < headerEnd && !(buf[lineEnd] == '\r' && buf[lineEnd + 1] == '\n'))
+                        ++lineEnd;
+                    QC::usize colon = pos;
+                    while (colon < lineEnd && buf[colon] != ':')
+                        ++colon;
+                    if (colon > pos && colon < lineEnd)
+                    {
+                        QC::usize keyStart = pos;
+                        while (keyStart < colon && buf[keyStart] == ' ')
+                            ++keyStart;
+                        QC::usize keyEnd = colon;
+                        while (keyEnd > keyStart && buf[keyEnd - 1] == ' ')
+                            --keyEnd;
+                        if (asciiIgnoreCaseEqual(buf + keyStart, keyEnd - keyStart, "Transfer-Encoding"))
+                        {
+                            QC::usize value = colon + 1;
+                            while (value < lineEnd && (buf[value] == ' ' || buf[value] == '\t'))
+                                ++value;
+                            for (QC::usize i = value; i + 6 < lineEnd; ++i)
+                            {
+                                if (asciiIgnoreCaseEqual(buf + i, 7, "chunked"))
+                                    return true;
+                            }
+                        }
+                    }
+                    pos = lineEnd + 2;
+                }
+                return false;
+            };
+
+            auto parseContentLength = [&](const QC::u8 *buf, QC::usize headerEnd, QC::u64 &out) -> bool
+            {
+                QC::usize pos = 0;
+                while (pos + 1 < headerEnd)
+                {
+                    while (pos < headerEnd && buf[pos] == '\r')
+                        ++pos;
+                    QC::usize lineEnd = pos;
+                    while (lineEnd + 1 < headerEnd && !(buf[lineEnd] == '\r' && buf[lineEnd + 1] == '\n'))
+                        ++lineEnd;
+                    QC::usize colon = pos;
+                    while (colon < lineEnd && buf[colon] != ':')
+                        ++colon;
+                    if (colon > pos && colon < lineEnd)
+                    {
+                        QC::usize keyStart = pos;
+                        while (keyStart < colon && buf[keyStart] == ' ')
+                            ++keyStart;
+                        QC::usize keyEnd = colon;
+                        while (keyEnd > keyStart && buf[keyEnd - 1] == ' ')
+                            --keyEnd;
+                        if (asciiIgnoreCaseEqual(buf + keyStart, keyEnd - keyStart, "Content-Length"))
+                        {
+                            QC::usize value = colon + 1;
+                            while (value < lineEnd && (buf[value] == ' ' || buf[value] == '\t'))
+                                ++value;
+                            QC::u64 parsed = 0;
+                            bool valid = false;
+                            for (; value < lineEnd; ++value)
+                            {
+                                if (buf[value] >= '0' && buf[value] <= '9')
+                                {
+                                    valid = true;
+                                    parsed = parsed * 10 + static_cast<QC::u64>(buf[value] - '0');
+                                }
+                                else if (buf[value] == ' ' || buf[value] == '\t')
+                                    break;
+                                else
+                                    return false;
+                            }
+                            if (valid)
+                            {
+                                out = parsed;
+                                return true;
+                            }
+                        }
+                    }
+                    pos = lineEnd + 2;
+                }
+                return false;
+            };
+
             QC::usize headerEnd = static_cast<QC::usize>(-1);
-            while (QK::Time::milliseconds() < deadlineMs && capLen < sizeof(capture))
+            bool haveContentLength = false;
+            QC::u64 contentRemaining = 0;
+            bool chunked = false;
+            QC::u8 chunkPhase = 0;
+            bool chunkDone = false;
+            QC::u64 chunkRemaining = 0;
+            char chunkLine[64];
+            QC::usize chunkLineLen = 0;
+
+            auto appendCaptureAndSave = [&](const QC::u8 *body, QC::usize bodyLen) -> void
+            {
+                if (bodyLen == 0)
+                    return;
+                const QC::usize room = sizeof(capture) - capLen;
+                const QC::usize toCopy = (bodyLen < room) ? bodyLen : room;
+                if (toCopy > 0)
+                {
+                    QC::String::memcpy(capture + capLen, body, toCopy);
+                    capLen += toCopy;
+                }
+                if (saveFile)
+                {
+                    QC::usize written = 0;
+                    while (written < bodyLen)
+                    {
+                        const QC::isize w = saveFile->write(body + written, bodyLen - written);
+                        if (w <= 0)
+                        {
+                            saveFailed = true;
+                            break;
+                        }
+                        written += static_cast<QC::usize>(w);
+                    }
+                    if (!saveFailed)
+                        saveBytes += static_cast<QC::u64>(bodyLen);
+                }
+            };
+
+            auto consumeChunked = [&](const QC::u8 *data, QC::usize len) -> void
+            {
+                for (QC::usize i = 0; i < len && !chunkDone; ++i)
+                {
+                    const QC::u8 b = data[i];
+                    if (chunkPhase == 0)
+                    {
+                        if (b == '\r')
+                            continue;
+                        if (b == '\n')
+                        {
+                            QC::u64 value = 0;
+                            bool valid = false;
+                            for (QC::usize j = 0; j < chunkLineLen; ++j)
+                            {
+                                QC::u8 c = static_cast<QC::u8>(chunkLine[j]);
+                                if (c == ';')
+                                    break;
+                                QC::u32 digit = 0;
+                                if (c >= '0' && c <= '9')
+                                    digit = c - '0';
+                                else if (c >= 'a' && c <= 'f')
+                                    digit = c - 'a' + 10;
+                                else if (c >= 'A' && c <= 'F')
+                                    digit = c - 'A' + 10;
+                                else
+                                    continue;
+                                valid = true;
+                                value = value * 16 + digit;
+                            }
+                            chunkRemaining = valid ? value : 0;
+                            chunkLineLen = 0;
+                            if (chunkRemaining == 0)
+                            {
+                                chunkDone = true;
+                                chunkPhase = 3;
+                            }
+                            else
+                            {
+                                chunkPhase = 1;
+                            }
+                        }
+                        else if (chunkLineLen + 1 < sizeof(chunkLine))
+                        {
+                            chunkLine[chunkLineLen++] = static_cast<char>(b);
+                        }
+                    }
+                    else if (chunkPhase == 1)
+                    {
+                        if (chunkRemaining > 0)
+                        {
+                            appendCaptureAndSave(data + i, 1);
+                            --chunkRemaining;
+                        }
+                        if (chunkRemaining == 0)
+                            chunkPhase = 2;
+                    }
+                    else if (chunkPhase == 2)
+                    {
+                        if (b == '\n')
+                            chunkPhase = 0;
+                    }
+                }
+            };
+
+            auto consumeBody = [&](const QC::u8 *body, QC::usize bodyLen) -> void
+            {
+                if (chunked)
+                {
+                    consumeChunked(body, bodyLen);
+                    return;
+                }
+                QC::usize toUse = bodyLen;
+                if (haveContentLength && contentRemaining < static_cast<QC::u64>(toUse))
+                    toUse = static_cast<QC::usize>(contentRemaining);
+                if (toUse > 0)
+                    appendCaptureAndSave(body, toUse);
+                if (haveContentLength)
+                    contentRemaining -= static_cast<QC::u64>(toUse);
+            };
+
+            while (QK::Time::milliseconds() < deadlineMs)
             {
                 QK::System::pump();
 
@@ -7919,19 +8132,50 @@ namespace QK::CmdCenter
                 {
                     totalRx += static_cast<QC::u64>(n);
                     const QC::usize nn = static_cast<QC::usize>(n);
-                    const QC::usize room = sizeof(capture) - capLen;
-                    const QC::usize toCopy = (nn < room) ? nn : room;
-                    QC::String::memcpy(capture + capLen, tmp, toCopy);
-                    capLen += toCopy;
-
                     if (headerEnd == static_cast<QC::usize>(-1))
-                        headerEnd = findHeaderEnd(capture, capLen);
-
-                    if (headerEnd != static_cast<QC::usize>(-1))
                     {
-                        const QC::usize want = headerEnd + 4 + 512;
-                        if (capLen >= want)
-                            break;
+                        const QC::usize room = sizeof(capture) - capLen;
+                        const QC::usize toCopy = (nn < room) ? nn : room;
+                        if (toCopy > 0)
+                        {
+                            QC::String::memcpy(capture + capLen, tmp, toCopy);
+                            capLen += toCopy;
+                        }
+                        headerEnd = findHeaderEnd(capture, capLen);
+                        if (headerEnd != static_cast<QC::usize>(-1))
+                        {
+                            chunked = headerContainsTransferEncoding(capture, headerEnd);
+                            QC::u64 parsedLength = 0;
+                            haveContentLength = !chunked && parseContentLength(capture, headerEnd, parsedLength);
+                            contentRemaining = parsedLength;
+
+                            if (saveArg[0] != '\0')
+                            {
+                                saveFile = QFS::VFS::instance().open(savePath,
+                                    QFS::OpenMode::Write | QFS::OpenMode::Create | QFS::OpenMode::Truncate);
+                                if (!saveFile)
+                                {
+                                    saveFailed = true;
+                                    ctx.writeLine("httpget: cannot open save path");
+                                }
+                                else
+                                {
+                                    saveOpened = true;
+                                }
+                            }
+
+                            const QC::usize bodyStart = headerEnd + 4;
+                            if (bodyStart < capLen)
+                            {
+                                const QC::usize initialBodyLen = capLen - bodyStart;
+                                capLen = bodyStart;
+                                consumeBody(capture + bodyStart, initialBodyLen);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        consumeBody(tmp, nn);
                     }
                 }
                 else
@@ -7940,6 +8184,13 @@ namespace QK::CmdCenter
                         break;
                     QK::Time::sleep(10);
                 }
+
+                if (haveContentLength && contentRemaining == 0)
+                    break;
+                if (chunked && chunkDone)
+                    break;
+                if (saveFailed)
+                    break;
             }
 
             if (capLen == 0)
@@ -8093,6 +8344,27 @@ namespace QK::CmdCenter
             (void)appendString(done, sizeof(done), "httpget: rx_bytes=");
             (void)appendU64Dec(done, sizeof(done), totalRx);
             ctx.writeLine(done);
+
+            if (saveOpened)
+            {
+                (void)saveFile->flush();
+                (void)saveFile->sync();
+                (void)QFS::VFS::instance().close(saveFile);
+                saveFile = nullptr;
+                saveOpened = false;
+
+                char saved[320];
+                QC::String::memset(saved, 0, sizeof(saved));
+                (void)appendString(saved, sizeof(saved), "httpget: saved ");
+                (void)appendU64Dec(saved, sizeof(saved), saveBytes);
+                (void)appendString(saved, sizeof(saved), " bytes -> ");
+                (void)appendString(saved, sizeof(saved), savePath);
+                ctx.writeLine(saved);
+            }
+            else if (saveArg[0] != '\0')
+            {
+                ctx.writeLine(saveFailed ? "httpget: save write failed" : "httpget: save not started");
+            }
 
             if (keep)
             {
@@ -11198,7 +11470,7 @@ namespace QK::CmdCenter
         (void)reg.registerCommandExAccess("udp", QC::Cmd::AccessLevel::User, &cmdUdp, nullptr, "Send UDP datagram (udp <ip|host> <port> <text>)");
         (void)reg.registerCommandExAccess("nslookup", QC::Cmd::AccessLevel::User, &cmdNslookup, nullptr, "Resolve DNS A record (nslookup <name> [timeout_ms])");
         (void)reg.registerCommandExAccess("tcpconnect", QC::Cmd::AccessLevel::User, &cmdTcpConnect, nullptr, "Test TCP connect (tcpconnect <ip|host> <port> [timeout_ms])");
-        (void)reg.registerCommandExAccess("httpget", QC::Cmd::AccessLevel::User, &cmdHttpGet, nullptr, "Minimal HTTP GET over TCP (httpget <host> <path> [timeout_ms])");
+        (void)reg.registerCommandExAccess("httpget", QC::Cmd::AccessLevel::User, &cmdHttpGet, nullptr, "Minimal HTTP GET over TCP (httpget <host> [path] [timeout_ms] [keep] [save <path>])");
         (void)reg.registerCommandExAccess("tcplisten", QC::Cmd::AccessLevel::User, &cmdTcpListen, nullptr, "Echo test TCP listener (tcplisten <port> [timeout_ms] [count])");
         (void)reg.registerCommandExAccess("tcpdrop", QC::Cmd::AccessLevel::Admin, &cmdTcpDrop, nullptr, "Drop TCP connection by local port (tcpdrop <local_port>)");
         (void)reg.registerCommandExAccess("ports", QC::Cmd::AccessLevel::Admin, &cmdPorts, nullptr, "Port manager tools (ports list|audit|ratelimit|close-unused)");

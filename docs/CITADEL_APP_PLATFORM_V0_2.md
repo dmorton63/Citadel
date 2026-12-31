@@ -270,6 +270,11 @@ currently available, and `-2` at end-of-stream after the peer closes. Process
 socket receive maps end-of-stream to success with zero bytes and Busy errors to
 temporarily unavailable reads.
 
+`httpget <host> [path] [timeout_ms] [keep] [save <path>]` performs a minimal
+HTTP/1.1 GET and optionally streams the response body to a VFS file. The save
+path follows the active terminal session and is subject to the normal
+`/system`, `/PROD`, `/shared`, and mounted-volume write permissions.
+
 `tcplisten <port> [timeout_ms] [count]` echoes the first data from up to `count`
 clients, then stops listening. `python3 tools/tcp_qemu_smoke.py` drives it with
 the scripted peer and checks two concurrent handshakes, a repeated SYN, echo and
