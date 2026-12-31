@@ -201,6 +201,8 @@ namespace
     }
 }
 
+bool g_QKBootCapNetSmokeRequested = false;
+
 bool QKBootInstallCapSmokeGates()
 {
     auto& idt = QArch::IDT::instance();

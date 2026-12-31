@@ -24,6 +24,10 @@
 #include "QKSecurityCenter.h"
 #include "QKAIRuntime.h"
 
+#ifdef CITADEL_RING3_SMOKE
+extern bool g_QKBootCapNetSmokeRequested;
+#endif
+
 namespace
 {
     static bool isSpace(char c)
@@ -280,6 +284,9 @@ extern "C" void kernel_main()
     }
     if (hasCmdlineToken(cmdline, "citadel.smp=off"))
         QKBoot::setSmpEnabled(false);
+#ifdef CITADEL_RING3_SMOKE
+    g_QKBootCapNetSmokeRequested = hasCmdlineToken(cmdline, "citadel.smoke=netrecv");
+#endif
     // Limine already clears BSS for us.
     QK::Debug::Serial::Write("BSS (skipped - Limine does it)\r\n");
 

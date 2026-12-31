@@ -42,6 +42,21 @@ class CapNetPeer(dns.Peer):
         ))
 
 
+def build_smoke_iso(source: Path, directory: Path) -> Path:
+    """Copy the ISO with citadel.smoke=netrecv added to every boot entry."""
+    config = (Path(__file__).resolve().parents[1] / "iso" / "limine.conf").read_text()
+    patched = config.replace("cmdline: citadel", "cmdline: citadel citadel.smoke=netrecv")
+    config_path = directory / "limine.conf"
+    config_path.write_text(patched)
+    output = directory / "cap-netrecv.iso"
+    command = ["xorriso", "-indev", str(source), "-outdev", str(output),
+               "-boot_image", "any", "replay"]
+    for target in ("/limine.conf", "/boot/limine/limine.conf"):
+        command += ["-map", str(config_path), target]
+    subprocess.run(command, check=True, capture_output=True)
+    return output
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso", type=Path, default=DEFAULT_ISO)
@@ -61,9 +76,10 @@ def main() -> int:
     try:
         with tempfile.TemporaryDirectory(prefix="citadel-cap-netrecv-qmp-") as temp_dir:
             qmp_path = Path(temp_dir) / "qmp.sock"
+            iso_path = build_smoke_iso(args.iso.resolve(), Path(temp_dir))
             command = smoke.qemu_arguments(
                 smoke.qemu_binary(args.qemu),
-                args.iso.resolve(),
+                iso_path,
                 1,
                 qmp_path,
                 serial_path,
@@ -102,7 +118,7 @@ def main() -> int:
                 time.sleep(0.1)
 
             raise TimeoutError("timed out waiting for the CAP UDP NetRecv smoke")
-    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+    except (OSError, RuntimeError, TimeoutError, ValueError, subprocess.CalledProcessError) as error:
         detail = ""
         if serial_path.is_file():
             text = serial_path.read_text(encoding="utf-8", errors="replace")

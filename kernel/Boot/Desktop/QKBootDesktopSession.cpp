@@ -48,6 +48,7 @@
 
 #ifdef CITADEL_RING3_SMOKE
 extern bool QKBootRunCapNetSmoke();
+extern bool g_QKBootCapNetSmokeRequested;
 #endif
 
 namespace
@@ -1885,13 +1886,17 @@ namespace QK::Boot::Desktop
         FinalizeDhcpBackground();
 
 #ifdef CITADEL_RING3_SMOKE
-        if (!QKBootRunCapNetSmoke())
+        // Opt-in: the smoke needs a scripted peer and reconfigures the network.
+        if (g_QKBootCapNetSmokeRequested)
         {
-            g_Log("CAP UDP NetRecv smoke: FAIL\r\n");
-            for (;;)
-                asm volatile("cli; hlt" ::: "memory");
+            if (!QKBootRunCapNetSmoke())
+            {
+                g_Log("CAP UDP NetRecv smoke: FAIL\r\n");
+                for (;;)
+                    asm volatile("cli; hlt" ::: "memory");
+            }
+            g_Log("CAP UDP NetRecv smoke: PASS\r\n");
         }
-        g_Log("CAP UDP NetRecv smoke: PASS\r\n");
 #endif
 
         // Desktop now owns keyboard input; keep serial console non-interactive.
