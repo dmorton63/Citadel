@@ -3,19 +3,27 @@
 #include "QArchIDT.h"
 #include "QKAppABI.h"
 #include "QKAppImage.h"
+#include "QKAppProcessManager.h"
 #include "QKAppProcess.h"
 #include "QCLogger.h"
 #include "QCString.h"
+#include "QKDrvManager.h"
 #include "QKInterrupts.h"
 #include "QKMemPMM.h"
 #include "QKMemTranslator.h"
 #include "QKMemVMM.h"
+#include "QKSyscallABI.h"
+#include "QNetIP.h"
+#include "QNetStack.h"
 
 extern "C"
 {
     extern const QC::u8 QKCapSmokePackage[];
     extern const QC::u8 QKCapSmokePackageEnd[];
     QC::i32 QKCapSmokeEnter(QC::VirtAddr entry, QC::VirtAddr stack, QC::VirtAddr context);
+    QC::i32 QKCapSmokeEnterWithInterrupts(QC::VirtAddr entry, QC::VirtAddr stack,
+                                          QC::VirtAddr context);
+    void QKCapSmokeSyscall();
     void QKCapSmokeExit();
     extern const QC::u8 QKCapSmokeTrampoline[];
     extern const QC::u8 QKCapSmokeTrampolineEnd[];
@@ -37,6 +45,8 @@ namespace
     alignas(16) QC::u8 g_entryStack[16384];
     volatile bool g_expectGuardFault = false;
     volatile QC::u32 g_guardFaultCount = 0;
+    volatile bool g_pollNetworkDuringSmoke = false;
+    constexpr QC::u8 kSyscallVector = 128;
 
     static_assert(QArch::GDT::USER_CODE == 0x1b);
     static_assert(QArch::GDT::USER_DATA == 0x23);
@@ -61,6 +71,15 @@ namespace
     {
         QC_LOG_FATAL("CapSmoke", "Invalid diagnostic completion frame");
         stop();
+    }
+
+    void syscallHandler(QK::InterruptFrame* frame)
+    {
+        if (g_pollNetworkDuringSmoke)
+            QKDrv::Manager::instance().poll();
+        frame->rax = static_cast<QC::u64>(QK::Syscall::dispatch(
+            static_cast<QC::u16>(frame->rax), frame->rdi, frame->rsi,
+            frame->rdx, frame->rcx, frame->r8, frame->r9));
     }
 
     void guardFaultHandler(QK::InterruptFrame* frame)
@@ -89,21 +108,16 @@ namespace
     }
 
     // The trampoline frame remains caller-owned until the image is destroyed.
-    bool mapTrampoline(const QK::App::PreparedImage& image, QC::PhysAddr& trampolineFrame)
+    bool mapTrampoline(QC::PhysAddr addressSpace, QC::PhysAddr& trampolineFrame)
     {
         using namespace QK::Memory;
         auto& pmm = PMM::instance();
         auto& vmm = VMM::instance();
-        if (QK::App::hasExecutableEntryAndReturn(image))
-        {
-            QC_LOG_ERROR("CapSmoke", "Unmapped diagnostic return address was accepted");
-            return false;
-        }
         trampolineFrame = pmm.allocatePage();
         if (!trampolineFrame)
             return false;
         QC::String::memset(phys_to_virt<void>(trampolineFrame), 0, PAGE_SIZE);
-        if (vmm.mapInAddressSpace(image.addressSpace(), kTrampoline, trampolineFrame,
+        if (vmm.mapInAddressSpace(addressSpace, kTrampoline, trampolineFrame,
                                   PageFlags::Present | PageFlags::User) != QC::Status::Success)
             return false;
 
@@ -187,6 +201,23 @@ namespace
     }
 }
 
+bool QKBootInstallCapSmokeGates()
+{
+    auto& idt = QArch::IDT::instance();
+    if (!idt.setEntry(kSyscallVector, reinterpret_cast<QC::u64>(QKCapSmokeSyscall),
+                      QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT))
+        return false;
+    if (!idt.setEntry(kExitVector, reinterpret_cast<QC::u64>(QKCapSmokeExit),
+                      QArch::GDT::KERNEL_CODE, QArch::IDT_USER_INTERRUPT))
+    {
+        (void)idt.setEntry(kSyscallVector, 0, 0, 0);
+        return false;
+    }
+    QK::InterruptManager::instance().registerHandler(kSyscallVector, syscallHandler);
+    QK::InterruptManager::instance().registerHandler(kExitVector, badExitHandler);
+    return true;
+}
+
 bool QKBootRunCapSmoke()
 {
     using namespace QK::Memory;
@@ -223,7 +254,12 @@ bool QKBootRunCapSmoke()
         QC_LOG_FATAL("CapSmoke", "Unmapped return address was accepted for execution");
         stop();
     }
-    if (!mapTrampoline(image, trampolineFrame))
+    if (QK::App::hasExecutableEntryAndReturn(image))
+    {
+        QC_LOG_FATAL("CapSmoke", "Unmapped diagnostic return address was accepted");
+        stop();
+    }
+    if (!mapTrampoline(image.addressSpace(), trampolineFrame))
     {
         QC_LOG_ERROR("CapSmoke", "Could not map diagnostic return trampoline");
         if (process.release() != QC::Status::Success)
@@ -314,5 +350,132 @@ bool QKBootRunCapSmoke()
     }
     if (!ok)
         QC_LOG_ERROR("CapSmoke", "Mapping or user entry diagnostic failed");
+    return ok;
+}
+
+bool QKBootRunCapNetSmoke()
+{
+    using namespace QK::Memory;
+    auto* networkStack = QNet::Stack::instance().ip();
+    if (!networkStack)
+    {
+        QC_LOG_ERROR("CapSmoke", "Network stack is unavailable");
+        return false;
+    }
+    QNet::IPv4Address address{};
+    address.octets[0] = 10;
+    address.octets[1] = 0;
+    address.octets[2] = 2;
+    address.octets[3] = 15;
+    QNet::IPv4Address mask{};
+    mask.octets[0] = 255;
+    mask.octets[1] = 255;
+    mask.octets[2] = 255;
+    mask.octets[3] = 0;
+    QNet::IPv4Address gateway{};
+    gateway.octets[0] = 10;
+    gateway.octets[1] = 0;
+    gateway.octets[2] = 2;
+    gateway.octets[3] = 2;
+    networkStack->setAddress(address);
+    networkStack->setSubnetMask(mask);
+    networkStack->setGateway(gateway);
+
+    auto& pmm = PMM::instance();
+    auto& vmm = VMM::instance();
+    auto& processes = QK::App::ProcessManager::instance();
+    const QC::usize before = pmm.freePages();
+    const QC::PhysAddr original = vmm.currentAddressSpace();
+    const QC::usize packageSize = reinterpret_cast<QC::VirtAddr>(QKCapSmokePackageEnd) -
+                                  reinterpret_cast<QC::VirtAddr>(QKCapSmokePackage);
+    const char* argv[] = {"cap-smoke"};
+    const char* envv[] = {"MODE=netrecv"};
+    const QK::App::ContextInput input{1, argv, 1, envv, "/"};
+    const QK::App::ImageLayout layout{kBias, kContext, kStack, kStackTop, kTrampoline};
+    const QC::u32 pid = processes.spawn("cap-netrecv", 0, QKCapSmokePackage,
+                                        packageSize, layout, input);
+    if (pid == 0)
+    {
+        QC_LOG_ERROR("CapSmoke", "Could not spawn network CAP diagnostic");
+        return false;
+    }
+
+    QK::App::ProcessSlotView slot{};
+    if (!processes.copySlot(pid, slot) ||
+        (slot.permissions & QK::Cap::PermissionNetClient) == 0 ||
+        vmm.isMappedInAddressSpace(slot.addressSpace, kTrampoline))
+    {
+        QC_LOG_ERROR("CapSmoke", "Network CAP permissions or return mapping are invalid");
+        if (processes.cancel(pid) != QC::Status::Success)
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not cancel invalid network CAP");
+            stop();
+        }
+        return false;
+    }
+
+    QC::PhysAddr trampolineFrame = 0;
+    if (!mapTrampoline(slot.addressSpace, trampolineFrame))
+    {
+        QC_LOG_ERROR("CapSmoke", "Could not map network CAP return trampoline");
+        if (processes.cancel(pid) != QC::Status::Success)
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not cancel network CAP after mapping failure");
+            stop();
+        }
+        if (trampolineFrame)
+            pmm.freePage(trampolineFrame);
+        return false;
+    }
+
+    if (!QArch::GDT::instance().setKernelStack(
+            reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0))
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not prepare network CAP entry gates");
+        stop();
+    }
+
+    if (processes.activate(pid) != QC::Status::Success)
+    {
+        QC_LOG_ERROR("CapSmoke", "Could not activate network CAP diagnostic");
+        if (!QArch::GDT::instance().setKernelStack(0, 0) ||
+            processes.cancel(pid) != QC::Status::Success)
+            stop();
+        pmm.freePage(trampolineFrame);
+        return false;
+    }
+
+    if (vmm.switchAddressSpace(slot.addressSpace) != QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not enter network CAP address space");
+        stop();
+    }
+    g_pollNetworkDuringSmoke = true;
+    const QC::i32 result =
+        QKCapSmokeEnterWithInterrupts(kCode, kStackTop - sizeof(QC::u64), kContext);
+    g_pollNetworkDuringSmoke = false;
+    if (vmm.switchAddressSpace(original) != QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not restore kernel address space after NetRecv");
+        stop();
+    }
+
+    if (!QArch::GDT::instance().setKernelStack(0, 0) ||
+        processes.terminate(pid, result) != QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not finish network CAP process");
+        stop();
+    }
+    QC::i32 exitCode = 0;
+    if (processes.reap(pid, exitCode) != QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not reap network CAP process");
+        stop();
+    }
+    pmm.freePage(trampolineFrame);
+
+    const bool ok = result == 43 && exitCode == 43 && pmm.freePages() == before;
+    if (!ok)
+        QC_LOG_ERROR("CapSmoke", "Authorized UDP NetRecv or process cleanup failed");
     return ok;
 }

@@ -46,6 +46,7 @@
 #ifdef CITADEL_RING3_SMOKE
 extern bool QKBootRunRing3Smoke();
 extern bool QKBootRunCapSmoke();
+extern bool QKBootInstallCapSmokeGates();
 #endif
 
 namespace
@@ -3004,6 +3005,13 @@ namespace QKBoot
                 g_Log("CAP image and entry smoke: PASS\r\n");
             }
         }
+        if (!QKBootInstallCapSmokeGates())
+        {
+            if (g_Log)
+                g_Log("CAP syscall gate: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
 #endif
 
         auto &idt = QArch::IDT::instance();
@@ -3026,7 +3034,6 @@ namespace QKBoot
                 asm volatile("cli; hlt" ::: "memory");
         }
         const auto *entries = reinterpret_cast<const QArch::IDTEntry *>(loadedIdt.base);
-        const QArch::IDTEntry empty{};
         const QArch::IDTEntry beforeSyscall = entries[128];
         const QArch::IDTEntry beforeExit = entries[129];
         const bool rejectedSyscall = !idt.setEntry(128, 0x1000, QArch::GDT::KERNEL_CODE,
@@ -3034,11 +3041,20 @@ namespace QKBoot
         const bool rejectedExit = !idt.setEntry(129, 0x2000, QArch::GDT::KERNEL_CODE,
                                                 QArch::IDT_USER_INTERRUPT);
         const bool rejectedInit = !idt.initialize();
+        const bool syscallInstalled =
+            beforeSyscall.selector == QArch::GDT::KERNEL_CODE &&
+            beforeSyscall.typeAttr == QArch::IDT_USER_INTERRUPT &&
+            (beforeSyscall.offsetLow != 0 || beforeSyscall.offsetMiddle != 0 ||
+             beforeSyscall.offsetHigh != 0);
+        const bool exitInstalled =
+            beforeExit.selector == QArch::GDT::KERNEL_CODE &&
+            beforeExit.typeAttr == QArch::IDT_USER_INTERRUPT &&
+            (beforeExit.offsetLow != 0 || beforeExit.offsetMiddle != 0 ||
+             beforeExit.offsetHigh != 0);
         if (!idt.isSealed() || !idt.seal() || !rejectedSyscall || !rejectedExit || !rejectedInit ||
-            QC::String::memcmp(&beforeSyscall, &empty, sizeof(empty)) != 0 ||
-            QC::String::memcmp(&beforeExit, &empty, sizeof(empty)) != 0 ||
-            QC::String::memcmp(&entries[128], &beforeSyscall, sizeof(empty)) != 0 ||
-            QC::String::memcmp(&entries[129], &beforeExit, sizeof(empty)) != 0)
+            !syscallInstalled || !exitInstalled ||
+            QC::String::memcmp(&entries[128], &beforeSyscall, sizeof(beforeSyscall)) != 0 ||
+            QC::String::memcmp(&entries[129], &beforeExit, sizeof(beforeExit)) != 0)
         {
             if (g_Log)
                 g_Log("IDT sealed smoke: FAIL\r\n");

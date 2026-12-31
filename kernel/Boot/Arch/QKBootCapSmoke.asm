@@ -10,6 +10,14 @@ extern isr_common_stub
 
 global QKCapSmokeEnter
 QKCapSmokeEnter:
+    mov ecx, 2
+    jmp QKCapSmokeEnterWithFlags
+
+global QKCapSmokeEnterWithInterrupts
+QKCapSmokeEnterWithInterrupts:
+    mov ecx, 0x202
+
+QKCapSmokeEnterWithFlags:
     push rbp
     push rbx
     push r12
@@ -21,10 +29,16 @@ QKCapSmokeEnter:
     mov rdi, rdx
     push qword 0x23
     push rsi
-    push qword 2
+    push rcx
     push qword 0x1b
     push rax
     iretq
+
+global QKCapSmokeSyscall
+QKCapSmokeSyscall:
+    push qword 0
+    push qword 128
+    jmp isr_common_stub
 
 global QKCapSmokeExit
 QKCapSmokeExit:

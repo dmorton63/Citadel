@@ -46,6 +46,10 @@
 #include "Boot/Ramdisk/QKBootRamdiskMount.h"
 #include "Boot/TPM/QKBootTPMSecureStore.h"
 
+#ifdef CITADEL_RING3_SMOKE
+extern bool QKBootRunCapNetSmoke();
+#endif
+
 namespace
 {
     static QK::Boot::Desktop::FLogFn g_Log = nullptr;
@@ -1879,6 +1883,16 @@ namespace QK::Boot::Desktop
 
         // Drain remaining DHCP window (<=750 ms from first send).
         FinalizeDhcpBackground();
+
+#ifdef CITADEL_RING3_SMOKE
+        if (!QKBootRunCapNetSmoke())
+        {
+            g_Log("CAP UDP NetRecv smoke: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+        g_Log("CAP UDP NetRecv smoke: PASS\r\n");
+#endif
 
         // Desktop now owns keyboard input; keep serial console non-interactive.
         HandOffConsoleOwnershipToDesktop();

@@ -213,9 +213,10 @@ dispatch. Window creation, destruction, show/title operations, event polling,
 and graphics surface operations remain `NotImplemented` until kernel window
 and graphics object handles are bridged to application processes.
 
-Network syscalls are reserved and fail closed. Network operations require
-`net.client` or `net.server` according to the permission matrix; socket handles
-are not yet bridged to user processes.
+Network operations require `net.client` or `net.server` according to the
+permission matrix. The opt-in `tools/cap_netrecv_qemu_smoke.py` runs a
+`net.client` CAP through the process manager, sends a UDP request to a scripted
+peer, and validates `NetRecv` payload copyout, source metadata, and truncation.
 
 Live network smoke is available through `tools/network_qemu_smoke.py`. It boots
 the BIOS/QEMU e1000 path with a USB-only keyboard, acquires a DHCP lease, pings

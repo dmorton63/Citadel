@@ -3,5 +3,5 @@
   "version": "1.0.0",
   "entry": "_citadel_app_entry",
   "minPlatformVersion": "0.1",
-  "permissions": []
+  "permissions": ["net.client"]
 }
