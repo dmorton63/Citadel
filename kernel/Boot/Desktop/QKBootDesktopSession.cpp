@@ -881,11 +881,12 @@ namespace
     }
 
     // Background DHCP state — started before owner gate so discovery overlaps with
-    // human typing time; finalized after gate with a 750ms cap.
+    // human typing time. Boot waits at most 750ms; the desktop loop finishes the rest
+    // (QEMU's e1000 holds RX for ~1s, and real links take longer).
     static QNet::DHCPv4Client g_dhcpClient;
     static QNet::DHCPv4Lease  g_dhcpLease;
     static QC::u64             g_dhcpStartMs  = 0;
-    static bool                g_dhcpStarted  = false;
+    static bool                g_dhcpStarted  = false; // true while the client owns port 68
     static bool                g_dhcpAcquired = false;
 
     // Phase 1: send DISCOVER and return immediately.  Called before the owner gate so
@@ -907,6 +908,67 @@ namespace
         else
         {
             g_Log("DHCPv4 skipped (no NIC/MAC or UDP bind failed)\r\n");
+        }
+    }
+
+    static void StopDhcpBackground()
+    {
+        g_dhcpClient.reset();
+        g_dhcpStarted = false;
+    }
+
+    static bool TryAcquireDhcpLease()
+    {
+        if (!g_dhcpClient.poll(&g_dhcpLease))
+            return false;
+
+        g_dhcpAcquired = true;
+
+        QNet::Stack::instance().ip()->setAddress(g_dhcpLease.address);
+        QNet::Stack::instance().ip()->setSubnetMask(g_dhcpLease.subnetMask);
+        QNet::Stack::instance().ip()->setGateway(g_dhcpLease.gateway);
+        QNet::Stack::instance().ip()->setDnsServer(g_dhcpLease.dnsServer);
+
+        g_Log("DHCPv4 lease acquired: ip=");
+        logIPv4(g_dhcpLease.address);
+        g_Log(" mask=");
+        logIPv4(g_dhcpLease.subnetMask);
+        g_Log(" gw=");
+        logIPv4(g_dhcpLease.gateway);
+        if (g_dhcpLease.dnsServer.value != 0)
+        {
+            g_Log(" dns=");
+            logIPv4(g_dhcpLease.dnsServer);
+        }
+        g_Log("\r\n");
+
+        StopDhcpBackground(); // release port 68 for `ip dhcp`
+        return true;
+    }
+
+    static void PollDhcpBackground()
+    {
+        if (!g_dhcpStarted)
+            return;
+
+        static QC::u64 s_nextPollMs = 0;
+        const QC::u64 nowMs = QDrv::Timer::instance().milliseconds();
+        if (nowMs < s_nextPollMs)
+            return;
+        s_nextPollMs = nowMs + 10;
+
+        // A manually configured address wins over the background lease.
+        if (QNet::Stack::instance().ip()->address().value != 0)
+        {
+            StopDhcpBackground();
+            return;
+        }
+
+        constexpr QC::u64 kBackgroundTimeoutMs = 8000;
+        if (!TryAcquireDhcpLease() && nowMs - g_dhcpStartMs >= kBackgroundTimeoutMs)
+        {
+            g_Log("DHCPv4 timeout (manual config still available)\r\n");
+            StopDhcpBackground();
         }
     }
 
@@ -933,36 +995,12 @@ namespace
             QKDrv::Manager::instance().poll();
             QKDrv::PS2::Keyboard::instance().poll();
 
-            if (g_dhcpClient.poll(&g_dhcpLease))
-            {
-                g_dhcpAcquired = true;
-
-                QNet::Stack::instance().ip()->setAddress(g_dhcpLease.address);
-                QNet::Stack::instance().ip()->setSubnetMask(g_dhcpLease.subnetMask);
-                QNet::Stack::instance().ip()->setGateway(g_dhcpLease.gateway);
-                QNet::Stack::instance().ip()->setDnsServer(g_dhcpLease.dnsServer);
-
-                g_Log("DHCPv4 lease acquired: ip=");
-                logIPv4(g_dhcpLease.address);
-                g_Log(" mask=");
-                logIPv4(g_dhcpLease.subnetMask);
-                g_Log(" gw=");
-                logIPv4(g_dhcpLease.gateway);
-                if (g_dhcpLease.dnsServer.value != 0)
-                {
-                    g_Log(" dns=");
-                    logIPv4(g_dhcpLease.dnsServer);
-                }
-                g_Log("\r\n");
-            }
-            else
-            {
+            if (!TryAcquireDhcpLease())
                 QDrv::Timer::instance().sleep(10);
-            }
         }
 
         if (!g_dhcpAcquired)
-            g_Log("DHCPv4 timeout (manual config still available)\r\n");
+            g_Log("DHCPv4: no lease yet; continuing in background\r\n");
 
         logBootMetric("dhcp_wait", finalizeStartMs);
     }
@@ -2089,6 +2127,7 @@ namespace QK::Boot::Desktop
             if (g_stopDesktopRequested)
             {
                 g_Log("stopx: tearing down desktop\r\n");
+                StopDhcpBackground(); // nothing polls it in terminal-only mode
                 g_Desktop.shutdown();
                 QW::WindowManager::instance().shutdown();
                 g_State.DesktopInitialized = false;
@@ -2101,6 +2140,7 @@ namespace QK::Boot::Desktop
             }
 
             QKDrv::Manager::instance().poll();
+            PollDhcpBackground();
             if (firstDriverPoll)
             {
                 g_Log("Desktop runtime: first driver poll completed\r\n");

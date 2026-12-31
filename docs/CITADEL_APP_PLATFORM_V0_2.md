@@ -290,7 +290,9 @@ process-owned stack calls are enabled.
 DHCPv4 replies from UDP source port 67 to destination port 68 bypass the
 ordinary outbound UDP session match. The client has bounded poll-count
 DISCOVER/REQUEST retransmits and converts BOOTP `yiaddr` from network byte
-order to the IPv4 address representation. Renew/rebind timers and DHCP relay
+order to the IPv4 address representation. At boot, the desktop loop keeps polling
+for a lease for up to 8 seconds after the 750 ms boot wait, so a slow link does
+not delay startup. Renew/rebind timers and DHCP relay
 support remain pending.
 
 IPC channels are kernel-owned bounded byte queues. `IpcChannelCreate` creates
