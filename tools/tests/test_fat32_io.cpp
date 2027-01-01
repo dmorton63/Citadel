@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "QCLogger.h"
+#include "QFSFAT16.h"
 #include "QFSFAT32.h"
 #include "QFSFile.h"
 #include "QKMemHeap.h"
@@ -122,6 +123,58 @@ int main()
     device.failRead = 1;
     assert(file->write("x", 1) <= 0);
     assert(fs.close(file) == QC::Status::Success);
+    delete file;
+
+    Device fat16Device;
+    std::memset(fat16Device.data.data(), 0, fat16Device.data.size());
+    QFS::FAT16BootSector boot{};
+    boot.bytesPerSector = 512;
+    boot.sectorsPerCluster = 1;
+    boot.reservedSectors = 1;
+    boot.fatCount = 1;
+    boot.rootEntryCount = 16;
+    boot.totalSectors16 = 100;
+    boot.sectorsPerFat16 = 1;
+    std::memcpy(fat16Device.data.data(), &boot, sizeof(boot));
+    QFS::FAT16 fat16(&fat16Device);
+    assert(fat16.mount() == QC::Status::Success);
+
+    file = fat16.open("/READ.TXT", QFS::OpenMode::Write | QFS::OpenMode::Create | QFS::OpenMode::Truncate);
+    assert(file);
+    fat16Device.failRead = 2;
+    assert(fat16.close(file) == QC::Status::Error);
+    delete file;
+    fat16Device.failRead = 100;
+
+    file = fat16.open("/WRITE.TXT", QFS::OpenMode::Write | QFS::OpenMode::Create | QFS::OpenMode::Truncate);
+    assert(file);
+    fat16Device.failWrite = 2;
+    assert(fat16.close(file) == QC::Status::Error);
+    delete file;
+    fat16Device.failWrite = 100;
+
+    file = fat16.open("/FAT.TXT", QFS::OpenMode::Write | QFS::OpenMode::Create);
+    assert(file);
+    fat16Device.failWrite = 1;
+    assert(file->write("x", 1) <= 0);
+    fat16Device.failWrite = 100;
+    assert(fat16.close(file) == QC::Status::Success);
+    delete file;
+
+    file = fat16.open("/READFAT.TXT", QFS::OpenMode::Write | QFS::OpenMode::Create);
+    assert(file);
+    fat16Device.failRead = 1;
+    assert(file->write("x", 1) <= 0);
+    fat16Device.failRead = 100;
+    assert(fat16.close(file) == QC::Status::Success);
+    delete file;
+
+    file = fat16.open("/DATA.TXT", QFS::OpenMode::Write | QFS::OpenMode::Create);
+    assert(file);
+    fat16Device.failWrite = 3;
+    assert(file->write("x", 1) <= 0);
+    fat16Device.failWrite = 100;
+    assert(fat16.close(file) == QC::Status::Success);
     delete file;
     device.failRead = 100;
 

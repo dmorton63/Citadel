@@ -86,9 +86,9 @@ namespace QFS
         bool storeCluster(QC::u32 cluster);
 
         QC::u16 readFAT(QC::u32 cluster);
-        void writeFAT(QC::u32 cluster, QC::u16 value);
+        bool writeFAT(QC::u32 cluster, QC::u16 value);
         QC::u32 allocateCluster();
-        void freeClusterChain(QC::u32 startCluster);
+        bool freeClusterChain(QC::u32 startCluster);
         QC::u32 traverseToCluster(QC::u32 startCluster, QC::u32 index);
         QC::u32 entryCluster(const FAT32DirEntry &entry) const;
 

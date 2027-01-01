@@ -305,12 +305,12 @@ namespace QFS
 
         QC::u8 buffer[512];
         if (m_device->readSector(fatSector, buffer) != QC::Status::Success)
-            return 0;
+            return FAT16_BAD;
 
         return rd16_unaligned(&buffer[entryOffset]);
     }
 
-    void FAT16::writeFAT(QC::u32 cluster, QC::u16 value)
+    bool FAT16::writeFAT(QC::u32 cluster, QC::u16 value)
     {
         const QC::u32 fatOffset = cluster * 2U;
         const QC::u32 sectorOffset = fatOffset / m_bootSector.bytesPerSector;
@@ -322,11 +322,13 @@ namespace QFS
             const QC::u32 fatBase = m_fatStart + (fatIndex * m_bootSector.sectorsPerFat16);
             const QC::u32 fatSector = fatBase + sectorOffset;
             if (m_device->readSector(fatSector, buffer) != QC::Status::Success)
-                continue;
+                return false;
             buffer[entryOffset + 0] = static_cast<QC::u8>(value & 0xFF);
             buffer[entryOffset + 1] = static_cast<QC::u8>((value >> 8) & 0xFF);
-            (void)m_device->writeSector(fatSector, buffer);
+            if (m_device->writeSector(fatSector, buffer) != QC::Status::Success)
+                return false;
         }
+        return true;
     }
 
     QC::u32 FAT16::allocateCluster()
@@ -338,26 +340,30 @@ namespace QFS
         {
             if (readFAT(cluster) == 0x0000)
             {
-                writeFAT(cluster, 0xFFFF);
+                if (!writeFAT(cluster, 0xFFFF))
+                    return 0;
                 QC::String::memset(m_clusterBuffer, 0, m_clusterSize);
-                storeCluster(cluster);
+                if (!storeCluster(cluster))
+                    return 0;
                 return cluster;
             }
         }
         return 0;
     }
 
-    void FAT16::freeClusterChain(QC::u32 startCluster)
+    bool FAT16::freeClusterChain(QC::u32 startCluster)
     {
         QC::u32 cluster = startCluster;
         while (cluster >= 2 && cluster < FAT16_BAD)
         {
             QC::u16 next = readFAT(cluster);
-            writeFAT(cluster, 0x0000);
-            if (next >= FAT16_EOC || next < 2 || next == FAT16_BAD)
+            if (next == FAT16_BAD || !writeFAT(cluster, 0x0000))
+                return false;
+            if (next >= FAT16_EOC || next < 2)
                 break;
             cluster = next;
         }
+        return true;
     }
 
     QC::u32 FAT16::traverseToCluster(QC::u32 startCluster, QC::u32 index)
@@ -858,8 +864,12 @@ namespace QFS
 
         if ((mode & OpenMode::Truncate) && (mode & OpenMode::Write))
         {
-            if (handle->startCluster >= 2)
-                freeClusterChain(handle->startCluster);
+            if (handle->startCluster >= 2 && !freeClusterChain(handle->startCluster))
+            {
+                (void)close(file);
+                delete file;
+                return nullptr;
+            }
             handle->startCluster = 0;
             handle->size = 0;
             handle->dirty = true;
@@ -869,7 +879,13 @@ namespace QFS
             found.clusterLow = 0;
             found.clusterHigh = 0;
             found.size = 0;
-            (void)updateRootDirectoryEntry(entryIndex, found);
+            if (!updateRootDirectoryEntry(entryIndex, found))
+            {
+                handle->dirty = false;
+                (void)close(file);
+                delete file;
+                return nullptr;
+            }
         }
 
         if (mode & OpenMode::Append)
@@ -885,6 +901,7 @@ namespace QFS
         if (!file)
             return QC::Status::InvalidParam;
 
+        QC::Status status = QC::Status::Success;
         auto *handle = static_cast<FATFileHandle *>(file->handle());
         if (handle)
         {
@@ -899,16 +916,22 @@ namespace QFS
                 const QC::u32 sectorIndex = handle->dirEntryIndex / entriesPerSector;
                 const QC::u32 within = handle->dirEntryIndex % entriesPerSector;
                 QC::u8 buf[512];
-                if (sectorIndex < m_rootDirSectors &&
-                    m_device->readSector(static_cast<QC::u64>(m_rootDirStart) + sectorIndex, buf) == QC::Status::Success)
+                if (sectorIndex >= m_rootDirSectors)
+                    status = QC::Status::Error;
+                else
                 {
-                    auto *entries = reinterpret_cast<FAT32DirEntry *>(buf);
-                    entry = entries[within];
-                    entry.size = static_cast<QC::u32>(handle->size);
-                    entry.clusterHigh = 0;
-                    entry.clusterLow = static_cast<QC::u16>(handle->startCluster & 0xFFFF);
-                    entries[within] = entry;
-                    (void)m_device->writeSector(static_cast<QC::u64>(m_rootDirStart) + sectorIndex, buf);
+                    const QC::u64 sector = static_cast<QC::u64>(m_rootDirStart) + sectorIndex;
+                    status = m_device->readSector(sector, buf);
+                    if (status == QC::Status::Success)
+                    {
+                        auto *entries = reinterpret_cast<FAT32DirEntry *>(buf);
+                        entry = entries[within];
+                        entry.size = static_cast<QC::u32>(handle->size);
+                        entry.clusterHigh = 0;
+                        entry.clusterLow = static_cast<QC::u16>(handle->startCluster & 0xFFFF);
+                        entries[within] = entry;
+                        status = m_device->writeSector(sector, buf);
+                    }
                 }
             }
 
@@ -917,7 +940,7 @@ namespace QFS
         }
         file->setOpen(false);
         file->setFileSystem(nullptr);
-        return QC::Status::Success;
+        return status;
     }
 
     QC::isize FAT16::read(File *file, void *buffer, QC::usize size)
@@ -1013,7 +1036,8 @@ namespace QFS
                     QC::u32 newCluster = allocateCluster();
                     if (newCluster < 2)
                         return 0;
-                    writeFAT(cluster, static_cast<QC::u16>(newCluster & 0xFFFF));
+                    if (!writeFAT(cluster, static_cast<QC::u16>(newCluster & 0xFFFF)))
+                        return 0;
                     cluster = newCluster;
                     handle->dirty = true;
                     continue;

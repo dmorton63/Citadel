@@ -95,6 +95,7 @@ add_subdirectory(kernel)
 add_executable(test_fat32_io
     tools/tests/test_fat32_io.cpp
     QCCore/Src/QCString.cpp
+    QFileSystem/Src/QFSFAT16.cpp
     QFileSystem/Src/QFSFAT32.cpp
     QFileSystem/Src/QFSFile.cpp
     QFileSystem/Src/QFSDirectory.cpp

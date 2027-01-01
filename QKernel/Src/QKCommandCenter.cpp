@@ -11,6 +11,7 @@
 #include "QCJson.h"
 
 #include "QFSDirectory.h"
+#include "QFSFAT32.h"
 #include "QFSFile.h"
 #include "QFSStat.h"
 #include "QFSVFS.h"
@@ -7900,7 +7901,13 @@ namespace QK::CmdCenter
             (void)appendString(req, sizeof(req), host);
             (void)appendString(req, sizeof(req), "\r\nUser-Agent: QAIOS+ httpget/1.0\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
 
-            (void)tcp->send(conn, req, QC::String::strlen(req));
+            const QC::usize requestLength = QC::String::strlen(req);
+            if (tcp->send(conn, req, requestLength) != static_cast<QC::isize>(requestLength))
+            {
+                ctx.writeLine("httpget: request send failed");
+                tcp->close(conn);
+                return true;
+            }
 
             // Capture a bounded amount of response for terminal display.
             QC::u8 capture[4096];
@@ -7911,6 +7918,8 @@ namespace QK::CmdCenter
             QFS::File *saveFile = nullptr;
             bool saveOpened = false;
             bool saveFailed = false;
+            const char *responseError = nullptr;
+            bool responseComplete = false;
 
             auto findHeaderEnd = [&](const QC::u8 *buf, QC::usize len) -> QC::usize
             {
@@ -7945,94 +7954,72 @@ namespace QK::CmdCenter
                 return true;
             };
 
-            auto headerContainsTransferEncoding = [&](const QC::u8 *buf, QC::usize headerEnd) -> bool
+            auto parseHeaders = [&](const QC::u8 *buf, QC::usize headerEnd,
+                                    bool &chunked, bool &haveLength, QC::u64 &length) -> bool
             {
                 QC::usize pos = 0;
-                while (pos + 1 < headerEnd)
+                while (pos + 1 < headerEnd && !(buf[pos] == '\r' && buf[pos + 1] == '\n'))
+                    ++pos;
+                if (pos < 12 || pos > headerEnd ||
+                    QC::String::memcmp(buf, "HTTP/1.", 7) != 0 ||
+                    (buf[7] != '0' && buf[7] != '1') || buf[8] != ' ' ||
+                    buf[9] < '1' || buf[9] > '5' || buf[10] < '0' ||
+                    buf[10] > '9' || buf[11] < '0' || buf[11] > '9')
+                    return false;
+                const bool noBody = buf[9] == '2' && buf[10] == '0' && buf[11] == '4';
+                const bool notModified = buf[9] == '3' && buf[10] == '0' && buf[11] == '4';
+                if (buf[9] == '1')
+                    return false;
+                pos += 2;
+                bool haveTransferEncoding = false;
+                while (pos < headerEnd)
                 {
-                    while (pos < headerEnd && buf[pos] == '\r')
-                        ++pos;
                     QC::usize lineEnd = pos;
-                    while (lineEnd + 1 < headerEnd && !(buf[lineEnd] == '\r' && buf[lineEnd + 1] == '\n'))
+                    while (lineEnd < headerEnd && !(buf[lineEnd] == '\r' && buf[lineEnd + 1] == '\n'))
                         ++lineEnd;
                     QC::usize colon = pos;
                     while (colon < lineEnd && buf[colon] != ':')
                         ++colon;
-                    if (colon > pos && colon < lineEnd)
+                    if (colon == pos || colon == lineEnd)
+                        return false;
+                    QC::usize value = colon + 1;
+                    while (value < lineEnd && (buf[value] == ' ' || buf[value] == '\t'))
+                        ++value;
+                    QC::usize valueEnd = lineEnd;
+                    while (valueEnd > value && (buf[valueEnd - 1] == ' ' || buf[valueEnd - 1] == '\t'))
+                        --valueEnd;
+                    if (asciiIgnoreCaseEqual(buf + pos, colon - pos, "Transfer-Encoding"))
                     {
-                        QC::usize keyStart = pos;
-                        while (keyStart < colon && buf[keyStart] == ' ')
-                            ++keyStart;
-                        QC::usize keyEnd = colon;
-                        while (keyEnd > keyStart && buf[keyEnd - 1] == ' ')
-                            --keyEnd;
-                        if (asciiIgnoreCaseEqual(buf + keyStart, keyEnd - keyStart, "Transfer-Encoding"))
+                        if (haveTransferEncoding || !asciiIgnoreCaseEqual(buf + value, valueEnd - value, "chunked"))
+                            return false;
+                        haveTransferEncoding = true;
+                        chunked = true;
+                    }
+                    else if (asciiIgnoreCaseEqual(buf + pos, colon - pos, "Content-Length"))
+                    {
+                        if (haveLength || value == valueEnd)
+                            return false;
+                        haveLength = true;
+                        for (; value < valueEnd; ++value)
                         {
-                            QC::usize value = colon + 1;
-                            while (value < lineEnd && (buf[value] == ' ' || buf[value] == '\t'))
-                                ++value;
-                            for (QC::usize i = value; i + 6 < lineEnd; ++i)
-                            {
-                                if (asciiIgnoreCaseEqual(buf + i, 7, "chunked"))
-                                    return true;
-                            }
+                            const QC::u64 max = ~static_cast<QC::u64>(0);
+                            if (buf[value] < '0' || buf[value] > '9' ||
+                                length > (max - static_cast<QC::u64>(buf[value] - '0')) / 10)
+                                return false;
+                            length = length * 10 + static_cast<QC::u64>(buf[value] - '0');
                         }
                     }
                     pos = lineEnd + 2;
                 }
-                return false;
-            };
-
-            auto parseContentLength = [&](const QC::u8 *buf, QC::usize headerEnd, QC::u64 &out) -> bool
-            {
-                QC::usize pos = 0;
-                while (pos + 1 < headerEnd)
+                if (chunked && haveLength)
+                    return false;
+                if (noBody || notModified)
                 {
-                    while (pos < headerEnd && buf[pos] == '\r')
-                        ++pos;
-                    QC::usize lineEnd = pos;
-                    while (lineEnd + 1 < headerEnd && !(buf[lineEnd] == '\r' && buf[lineEnd + 1] == '\n'))
-                        ++lineEnd;
-                    QC::usize colon = pos;
-                    while (colon < lineEnd && buf[colon] != ':')
-                        ++colon;
-                    if (colon > pos && colon < lineEnd)
-                    {
-                        QC::usize keyStart = pos;
-                        while (keyStart < colon && buf[keyStart] == ' ')
-                            ++keyStart;
-                        QC::usize keyEnd = colon;
-                        while (keyEnd > keyStart && buf[keyEnd - 1] == ' ')
-                            --keyEnd;
-                        if (asciiIgnoreCaseEqual(buf + keyStart, keyEnd - keyStart, "Content-Length"))
-                        {
-                            QC::usize value = colon + 1;
-                            while (value < lineEnd && (buf[value] == ' ' || buf[value] == '\t'))
-                                ++value;
-                            QC::u64 parsed = 0;
-                            bool valid = false;
-                            for (; value < lineEnd; ++value)
-                            {
-                                if (buf[value] >= '0' && buf[value] <= '9')
-                                {
-                                    valid = true;
-                                    parsed = parsed * 10 + static_cast<QC::u64>(buf[value] - '0');
-                                }
-                                else if (buf[value] == ' ' || buf[value] == '\t')
-                                    break;
-                                else
-                                    return false;
-                            }
-                            if (valid)
-                            {
-                                out = parsed;
-                                return true;
-                            }
-                        }
-                    }
-                    pos = lineEnd + 2;
+                    chunked = false;
+                    haveLength = true;
+                    length = 0;
                 }
-                return false;
+                return true;
             };
 
             QC::usize headerEnd = static_cast<QC::usize>(-1);
@@ -8044,18 +8031,12 @@ namespace QK::CmdCenter
             QC::u64 chunkRemaining = 0;
             char chunkLine[64];
             QC::usize chunkLineLen = 0;
+            bool chunkLineCR = false;
 
             auto appendCaptureAndSave = [&](const QC::u8 *body, QC::usize bodyLen) -> void
             {
                 if (bodyLen == 0)
                     return;
-                const QC::usize room = sizeof(capture) - capLen;
-                const QC::usize toCopy = (bodyLen < room) ? bodyLen : room;
-                if (toCopy > 0)
-                {
-                    QC::String::memcpy(capture + capLen, body, toCopy);
-                    capLen += toCopy;
-                }
                 if (saveFile)
                 {
                     QC::usize written = 0;
@@ -8072,19 +8053,42 @@ namespace QK::CmdCenter
                     if (!saveFailed)
                         saveBytes += static_cast<QC::u64>(bodyLen);
                 }
+                const QC::usize room = sizeof(capture) - capLen;
+                const QC::usize toCopy = (bodyLen < room) ? bodyLen : room;
+                if (toCopy > 0)
+                {
+                    QC::String::memcpy(capture + capLen, body, toCopy);
+                    capLen += toCopy;
+                }
             };
 
             auto consumeChunked = [&](const QC::u8 *data, QC::usize len) -> void
             {
-                for (QC::usize i = 0; i < len && !chunkDone; ++i)
+                for (QC::usize i = 0; i < len && !chunkDone && !responseError; ++i)
                 {
                     const QC::u8 b = data[i];
-                    if (chunkPhase == 0)
+                    if (chunkPhase == 0 || chunkPhase == 3)
                     {
-                        if (b == '\r')
-                            continue;
-                        if (b == '\n')
+                        if (!chunkLineCR && b == '\r')
                         {
+                            chunkLineCR = true;
+                            continue;
+                        }
+                        if (chunkLineCR)
+                        {
+                            if (b != '\n')
+                            {
+                                responseError = "httpget: invalid chunk framing";
+                                break;
+                            }
+                            chunkLineCR = false;
+                            if (chunkPhase == 3)
+                            {
+                                if (chunkLineLen == 0)
+                                    chunkDone = true;
+                                chunkLineLen = 0;
+                                continue;
+                            }
                             QC::u64 value = 0;
                             bool valid = false;
                             for (QC::usize j = 0; j < chunkLineLen; ++j)
@@ -8100,40 +8104,59 @@ namespace QK::CmdCenter
                                 else if (c >= 'A' && c <= 'F')
                                     digit = c - 'A' + 10;
                                 else
-                                    continue;
+                                {
+                                    responseError = "httpget: invalid chunk size";
+                                    break;
+                                }
+                                if (value > (~static_cast<QC::u64>(0) - digit) / 16)
+                                {
+                                    responseError = "httpget: invalid chunk size";
+                                    break;
+                                }
                                 valid = true;
                                 value = value * 16 + digit;
                             }
-                            chunkRemaining = valid ? value : 0;
+                            if (!valid)
+                                responseError = "httpget: invalid chunk size";
+                            if (responseError)
+                                break;
+                            chunkRemaining = value;
                             chunkLineLen = 0;
                             if (chunkRemaining == 0)
-                            {
-                                chunkDone = true;
                                 chunkPhase = 3;
-                            }
                             else
-                            {
                                 chunkPhase = 1;
-                            }
                         }
-                        else if (chunkLineLen + 1 < sizeof(chunkLine))
+                        else if (b == '\n' || chunkLineLen == sizeof(chunkLine))
+                            responseError = "httpget: invalid chunk framing";
+                        else
                         {
                             chunkLine[chunkLineLen++] = static_cast<char>(b);
                         }
                     }
                     else if (chunkPhase == 1)
                     {
-                        if (chunkRemaining > 0)
-                        {
-                            appendCaptureAndSave(data + i, 1);
-                            --chunkRemaining;
-                        }
+                        QC::usize count = len - i;
+                        if (chunkRemaining < static_cast<QC::u64>(count))
+                            count = static_cast<QC::usize>(chunkRemaining);
+                        appendCaptureAndSave(data + i, count);
+                        i += count - 1;
+                        chunkRemaining -= count;
                         if (chunkRemaining == 0)
                             chunkPhase = 2;
                     }
                     else if (chunkPhase == 2)
                     {
-                        if (b == '\n')
+                        if (b != '\r')
+                            responseError = "httpget: invalid chunk framing";
+                        else
+                            chunkPhase = 4;
+                    }
+                    else if (chunkPhase == 4)
+                    {
+                        if (b != '\n')
+                            responseError = "httpget: invalid chunk framing";
+                        else
                             chunkPhase = 0;
                     }
                 }
@@ -8177,10 +8200,11 @@ namespace QK::CmdCenter
                         headerEnd = findHeaderEnd(capture, capLen);
                         if (headerEnd != static_cast<QC::usize>(-1))
                         {
-                            chunked = headerContainsTransferEncoding(capture, headerEnd);
-                            QC::u64 parsedLength = 0;
-                            haveContentLength = !chunked && parseContentLength(capture, headerEnd, parsedLength);
-                            contentRemaining = parsedLength;
+                            if (!parseHeaders(capture, headerEnd, chunked, haveContentLength, contentRemaining))
+                            {
+                                responseError = "httpget: invalid or unsupported response headers";
+                                break;
+                            }
 
                             if (saveArg[0] != '\0')
                             {
@@ -8204,7 +8228,11 @@ namespace QK::CmdCenter
                                 capLen = bodyStart;
                                 consumeBody(capture + bodyStart, initialBodyLen);
                             }
+                            if (toCopy < nn)
+                                consumeBody(tmp + toCopy, nn - toCopy);
                         }
+                        else if (capLen == sizeof(capture))
+                            responseError = "httpget: response headers too large";
                     }
                     else
                     {
@@ -8213,16 +8241,31 @@ namespace QK::CmdCenter
                 }
                 else
                 {
-                    if (headerEnd != static_cast<QC::usize>(-1) && conn->state == QNet::TCPState::CloseWait && conn->recvCount == 0)
+                    if (conn->state == QNet::TCPState::CloseWait && conn->recvCount == 0)
+                    {
+                        if (headerEnd != static_cast<QC::usize>(-1) && !chunked && !haveContentLength)
+                            responseComplete = true;
                         break;
+                    }
+                    if (n < 0)
+                    {
+                        responseError = "httpget: connection closed unexpectedly";
+                        break;
+                    }
                     QK::Time::sleep(10);
                 }
 
                 if (haveContentLength && contentRemaining == 0)
+                {
+                    responseComplete = true;
                     break;
+                }
                 if (chunked && chunkDone)
+                {
+                    responseComplete = true;
                     break;
-                if (saveFailed)
+                }
+                if (saveFailed || responseError)
                     break;
             }
 
@@ -8241,6 +8284,9 @@ namespace QK::CmdCenter
 
             if (headerEnd == static_cast<QC::usize>(-1))
                 headerEnd = findHeaderEnd(capture, capLen);
+
+            if (!responseError && !responseComplete)
+                responseError = "httpget: incomplete response";
 
             // Print status line + a bounded number of header lines.
             if (headerEnd != static_cast<QC::usize>(-1))
@@ -8380,26 +8426,44 @@ namespace QK::CmdCenter
 
             if (saveOpened)
             {
-                (void)saveFile->flush();
-                (void)saveFile->sync();
-                (void)QFS::VFS::instance().close(saveFile);
+                QFS::FileSystem *outputFs = saveFile->fileSystem();
+                if (QFS::VFS::instance().close(saveFile) != QC::Status::Success)
+                    saveFailed = true;
+                if (!outputFs || outputFs->sync() != QC::Status::Success)
+                    saveFailed = true;
                 saveFile = nullptr;
                 saveOpened = false;
 
-                char saved[320];
-                QC::String::memset(saved, 0, sizeof(saved));
-                (void)appendString(saved, sizeof(saved), "httpget: saved ");
-                (void)appendU64Dec(saved, sizeof(saved), saveBytes);
-                (void)appendString(saved, sizeof(saved), " bytes -> ");
-                (void)appendString(saved, sizeof(saved), savePath);
-                ctx.writeLine(saved);
+                if (!saveFailed && !responseError && saveBytes == 0 && isSharedPath(savePath))
+                {
+                    ctx.writeLine("httpget: empty output may not appear on the host shared volume");
+                }
+                else if (!saveFailed && !responseError)
+                {
+                    char saved[320];
+                    QC::String::memset(saved, 0, sizeof(saved));
+                    (void)appendString(saved, sizeof(saved), "httpget: saved ");
+                    (void)appendU64Dec(saved, sizeof(saved), saveBytes);
+                    (void)appendString(saved, sizeof(saved), " bytes -> ");
+                    (void)appendString(saved, sizeof(saved), savePath);
+                    ctx.writeLine(saved);
+                }
+                else
+                {
+                    if (saveFailed)
+                        ctx.writeLine("httpget: save write or sync failed");
+                    ctx.writeLine("httpget: output file may be incomplete");
+                }
             }
             else if (saveArg[0] != '\0')
             {
                 ctx.writeLine(saveFailed ? "httpget: save write failed" : "httpget: save not started");
             }
 
-            if (keep)
+            if (responseError)
+                ctx.writeLine(responseError);
+
+            if (keep && !responseError && !saveFailed)
             {
                 char keepLine[128];
                 QC::String::memset(keepLine, 0, sizeof(keepLine));

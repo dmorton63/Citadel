@@ -28,14 +28,29 @@ def type_http_command(client, command):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path != "/payload.txt":
+        if self.path not in ("/payload.txt", "/short", "/chunk", "/bad", "/cut", "/stall", "/empty"):
             self.send_error(404)
             return
         self.send_response(200)
-        self.send_header("Content-Length", str(len(BODY)))
+        if self.path in ("/chunk", "/bad", "/cut"):
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            length = 0 if self.path == "/empty" else len(BODY) + (10 if self.path == "/short" else 0)
+            self.send_header("Content-Length", str(length))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(BODY)
+        if self.path == "/chunk":
+            self.wfile.write(b"5\r\nhello\r\n6\r\n world\r\n0\r\nX-Test: yes\r\n\r\n")
+        elif self.path == "/bad":
+            self.wfile.write(b"z\r\ninvalid\r\n0\r\n\r\n")
+        elif self.path == "/cut":
+            self.wfile.write(b"5\r\nhello\r\n0\r\n")
+        elif self.path == "/stall":
+            self.wfile.write(BODY[:20])
+            self.wfile.flush()
+            time.sleep(8)
+        elif self.path != "/empty":
+            self.wfile.write(BODY)
 
     def log_message(self, fmt, *args):
         pass
@@ -53,7 +68,18 @@ def main():
             root = Path(temp)
             shared = root / "shared"
             shared.mkdir()
-            for suffix, name in (("", "get1.txt"), (" keep", "get2.txt")):
+            cases = (
+                ("/empty", "", "empty.txt", "httpget: empty output may not appear", None),
+                ("/payload.txt", "", "get1.txt", "httpget: saved ", BODY),
+                ("/payload.txt", " keep", "get2.txt", "httpget: saved ", BODY),
+                ("/short", "", "short.txt", "httpget: incomplete response", None),
+                ("/chunk", "", "chunk.txt", "httpget: saved ", b"hello world"),
+                ("/bad", "", "bad.txt", "httpget: invalid chunk size", None),
+                ("/cut", "", "cut.txt", "httpget: incomplete response", None),
+                ("/stall", "", "stall.txt", "httpget: incomplete response", None),
+                ("/payload.txt", "", "missing/file.txt", "httpget: cannot open save path", None),
+            )
+            for path, suffix, name, expected, body in cases:
                 serial.unlink(missing_ok=True)
                 qmp = root / "qmp.sock"
                 qmp.unlink(missing_ok=True)
@@ -80,13 +106,15 @@ def main():
                         raise RuntimeError("DHCP failed")
                     time.sleep(1)
                     offset = len(serial.read_text(encoding="utf-8", errors="replace"))
-                    type_http_command(client, f"httpget 10.0.2.100 /payload.txt 30000{suffix} save /shared/{name}")
-                    result = wait_for_text(serial, ("httpget: saved ", "httpget: usage:", "httpget: timeout", "httpget: cannot open", "httpget: no data"), 60, offset)
-                    if result != "httpget: saved ":
-                        raise RuntimeError(f"{name}: {result}")
-                    print(f"PASS: httpget{suffix} save")
+                    type_http_command(client, f"httpget 10.0.2.100 {path} 5000{suffix} save /shared/{name}")
+                    wait_for_text(serial, (expected,), 30, offset)
+                    wait_for_text(serial, ("CITADEL>",), 30, offset)
+                    output = serial.read_text(encoding="utf-8", errors="replace")[offset:]
+                    if body is None and "httpget: saved " in output:
+                        raise RuntimeError(f"{name}: incomplete download reported as saved")
+                    print(f"PASS: {path}{suffix}")
 
-                    if not suffix:
+                    if name == "get1.txt":
                         time.sleep(1)
                         offset = len(serial.read_text(encoding="utf-8", errors="replace"))
                         type_http_command(client, "httpget 10.0.2.100 /payload.txt 999999999999999 save /shared/bad.txt")
@@ -100,14 +128,13 @@ def main():
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-            for name in ("GET1.TXT", "GET2.TXT"):
-                matches = [path for path in shared.iterdir() if path.name.lower() == name.lower()]
-                if len(matches) != 1:
-                    raise RuntimeError(f"{name}: file missing from shared volume: {[p.name for p in shared.iterdir()]}")
-                actual = matches[0].read_bytes()
-                if actual != BODY:
-                    raise RuntimeError(f"{name}: downloaded bytes differ ({len(actual)})")
-            print("PASS: both saved files match the HTTP body")
+                if body is not None:
+                    matches = [entry for entry in shared.iterdir() if entry.name.lower() == name]
+                    if len(matches) != 1:
+                        raise RuntimeError(f"{name}: missing; shared contains {[entry.name for entry in shared.iterdir()]}")
+                    if matches[0].read_bytes() != body:
+                        raise RuntimeError(f"{name}: saved bytes differ ({len(matches[0].read_bytes())} bytes)")
+            print("PASS: saved files match their HTTP bodies")
     finally:
         server.shutdown()
         server.server_close()
