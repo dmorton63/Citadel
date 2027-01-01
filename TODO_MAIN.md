@@ -9,6 +9,13 @@ Maintenance rule:
 - move items into `TODO_INBOX.md` when they turn into the current execution batch
 - move implementation truth back into `CITADEL_CURRENT_STATE.md` once work lands
 
+## Deferred Technical Debt
+
+- [ ] **Command Center modularization** — priority: deferred; no behavior changes.
+  - Audit baseline: `QKernel/Src/QKCommandCenter.cpp` has 11,683 physical lines: 8,363 in 95 registered handler bodies and 3,320 outside them. Handler bodies include argument parsing; the remainder includes command-specific helpers as well as shared infrastructure. These are snapshot measurements, not a semantic parsing/infrastructure split.
+  - The registry and dispatch already exist in `QCommand/Src/QCCommandRegistry.cpp`; do not introduce a parallel framework. Account for shared session, parsing, path/permission and output helpers, command-specific state, and both desktop and console entry points.
+  - After mapping the dependencies of a chosen family, extract one family at a time. Preserve command output, aliases, access checks, packet-origin policy and execution context; compile and run family-specific and relevant integration tests after each extraction.
+
 ## Current Action Plan
 
 This section is the concrete execution map for the current codebase state.
