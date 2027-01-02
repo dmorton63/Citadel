@@ -530,7 +530,10 @@ namespace QK::Syscall
             if (pid == 0)
                 return static_cast<QC::i64>(Error::NotFound);
             QC::u64 handle = 0;
-            if (App::NetManager::instance().create(pid, type, handle) != QC::Status::Success)
+            const QC::Status status = App::NetManager::instance().create(pid, type, handle);
+            if (status == QC::Status::NotSupported)
+                return static_cast<QC::i64>(Error::NotImplemented);
+            if (status != QC::Status::Success)
                 return static_cast<QC::i64>(Error::NoMemory);
             if (Memory::VMM::instance().copyToUser(
                     Memory::VMM::instance().currentAddressSpace(),

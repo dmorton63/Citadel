@@ -171,6 +171,10 @@ File.Open flag bits:
 
 ## 12. Family 0x07 Net
 
+**Experimental:** Application socket creation currently returns `NotImplemented`
+until Port Manager capability issuance and process ownership are enforced.
+Kernel networking is unaffected.
+
 Required permissions:
 - `net.client`
 - `net.server`

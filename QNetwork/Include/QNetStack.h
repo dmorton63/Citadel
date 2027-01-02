@@ -75,13 +75,7 @@ namespace QNet
         bool openManagedPort(Protocol protocol, QC::u16 port, QC::u32 ownerPid);
         bool closeManagedPort(Protocol protocol, QC::u16 port);
         bool isManagedPortOpen(Protocol protocol, QC::u16 port) const;
-        bool RequestPort(const PortRequest &request);
-        bool ReleasePort(Protocol protocol,
-                        QC::u16 port,
-                        QC::u32 ownerPid,
-                        const QK::SecurityCenter::NetworkCapabilityToken &capability);
         QC::usize GetOpenPorts(QK::Runtime::PortRecord *out, QC::usize cap) const;
-        QC::usize Monitor(QC::u64 nowMs);
         QC::usize copyPortAuditEvents(PortAuditEvent *out, QC::usize max) const;
 
         // NIC driver callback
@@ -93,6 +87,14 @@ namespace QNet
         ~Stack();
         Stack(const Stack &) = delete;
         Stack &operator=(const Stack &) = delete;
+
+        // Experimental scaffolding; not an authenticated application interface.
+        bool RequestPort(const PortRequest &request);
+        bool ReleasePort(Protocol protocol,
+                         QC::u16 port,
+                         QC::u32 ownerPid,
+                         const QK::SecurityCenter::NetworkCapabilityToken &capability);
+        QC::usize Monitor(QC::u64 nowMs);
 
         Ethernet *m_ethernet;
         IP *m_ip;

@@ -158,7 +158,6 @@ namespace QNet
             break;
         }
 
-        (void)Monitor(nowMs);
     }
 
     void Stack::receivePacket(const void *data, QC::usize length)

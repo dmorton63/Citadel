@@ -118,31 +118,29 @@ int main()
     assert(metadata.sourcePort == 53);
     assert(metadata.truncated == 1);
 
-    auto &net = QK::App::NetManager::instance();
-    QC::u64 handle = 0;
-    assert(net.create(42, QNet::SocketType::Datagram, handle) == QC::Status::Success);
+    QC::u64 handle = 123;
+    assert(QK::App::NetManager::instance().create(42, QNet::SocketType::Datagram, handle) ==
+           QC::Status::NotSupported);
+    assert(handle == 0);
+    QNet::Socket socket(QNet::SocketType::Datagram);
 
     QNet::SocketAddress bind{};
     bind.port = 7001;
-    assert(net.bind(42, handle, bind) == QC::Status::Success);
+    assert(socket.bind(bind) == QC::Status::Success);
 
     g_inbound.push_back({0x0202000A, 53, {1, 2, 3, 4}});
     QC::u8 buf[3] = {};
-    QC::usize received = 0;
     QNet::SocketAddress source{};
     bool truncated = false;
-    assert(net.recv(42, handle, buf, sizeof(buf), received, source, truncated) ==
-           QC::Status::Success);
+    const QC::isize received = socket.recvFrom(&source, buf, sizeof(buf), &truncated);
     assert(received == 3);
     assert(buf[0] == 1 && buf[1] == 2 && buf[2] == 3);
     assert(source.address.value == 0x0202000A);
     assert(source.port == 53);
     assert(truncated);
 
-    assert(net.close(42, handle) == QC::Status::Success);
-    assert(net.close(42, handle) == QC::Status::NotFound);
-    assert(net.closeForOwner(42) == QC::Status::NotFound);
+    socket.close();
 
-    std::cout << "Application UDP receive metadata tests passed\n";
+    std::cout << "UDP receive metadata tests passed\n";
     return 0;
 }

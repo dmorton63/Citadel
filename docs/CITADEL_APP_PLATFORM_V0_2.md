@@ -213,10 +213,14 @@ dispatch. Window creation, destruction, show/title operations, event polling,
 and graphics surface operations remain `NotImplemented` until kernel window
 and graphics object handles are bridged to application processes.
 
-Network operations require `net.client` or `net.server` according to the
-permission matrix. The opt-in `tools/cap_netrecv_qemu_smoke.py` runs a
-`net.client` CAP through the process manager, sends a UDP request to a scripted
-peer, and validates `NetRecv` payload copyout, source metadata, and truncation.
+Application socket creation is temporarily disabled (`NotImplemented`) until
+Port Manager capability issuance and ownership enforcement are complete.
+Kernel networking remains available. When enabled, network operations require
+`net.client` or `net.server` according to the permission matrix. The opt-in
+`tools/cap_netrecv_qemu_smoke.py` previously ran a `net.client` CAP through the
+process manager, sent a UDP request to a scripted peer, and validated `NetRecv`
+payload copyout, source metadata, and truncation. It cannot pass while socket
+creation is disabled.
 The kernel runs it only when built with `CITADEL_RING3_SMOKE=ON` and booted with
 `citadel.smoke=netrecv`; the script adds that token to a temporary copy of the
 ISO (requires `xorriso`), so normal boots are unaffected.

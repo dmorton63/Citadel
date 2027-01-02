@@ -32,6 +32,8 @@ namespace QK::App
         handle = 0;
         if (ownerPid == 0 || type == QNet::SocketType::Raw)
             return QC::Status::InvalidParam;
+        if (!kApplicationPortManagerReady)
+            return QC::Status::NotSupported;
         for (QC::usize i = 0; i < kMaxSockets; ++i)
         {
             SocketSlot& slot = m_slots[i];

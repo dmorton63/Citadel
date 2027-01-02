@@ -36,6 +36,8 @@ namespace QK::App
 
     private:
         static constexpr QC::usize kMaxSockets = 64;
+        // Disabled until Port Manager enforces issued capabilities and ownership.
+        static constexpr bool kApplicationPortManagerReady = false;
 
         struct SocketSlot
         {
