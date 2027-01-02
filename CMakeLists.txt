@@ -212,6 +212,17 @@ target_include_directories(test_app_net_owner PRIVATE
 )
 add_test(NAME app_net_owner COMMAND test_app_net_owner)
 
+add_executable(test_app_port_grants
+    tools/tests/test_app_port_grants.cpp
+    QKernel/Src/QKAppPortGrants.cpp
+)
+target_include_directories(test_app_port_grants PRIVATE
+    QCCore/Include
+    QKernel/Include
+    QKMemory/Include
+)
+add_test(NAME app_port_grants COMMAND test_app_port_grants)
+
 add_executable(test_app_net_udp
     tools/tests/test_app_net_udp.cpp
     QKernel/Src/QKAppNet.cpp
@@ -338,6 +349,7 @@ add_executable(test_cap_image
     QKernel/Src/QKAppContext.cpp
     QKernel/Src/QKAppImage.cpp
     QKernel/Src/QKAppProcessManager.cpp
+    QKernel/Src/QKAppPortGrants.cpp
     QKernel/Src/QKAppIpc.cpp
     QKernel/Src/QKSyscallABI.cpp
     QKernel/Src/QKTime.cpp

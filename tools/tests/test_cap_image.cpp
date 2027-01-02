@@ -20,6 +20,7 @@
 #include "QKAppImage.h"
 #include "QKAppProcess.h"
 #include "QKAppProcessManager.h"
+#include "QKAppPortGrants.h"
 #include "QKCapImage.h"
 #include "QKSyscallABI.h"
 #include "QKTime.h"
@@ -60,11 +61,11 @@ static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
             dest[i] = static_cast<QC::u8>(value >> (i * 8));
     }
 
-    void seal(std::vector<QC::u8>& package)
+    void seal(std::vector<QC::u8>& package, QC::usize manifestSize = kManifestSize)
     {
         QC::u8 material[132] = {};
         std::memcpy(material, package.data(), 68);
-        QC::Sha256(package.data() + 128, kManifestSize, material + 68);
+        QC::Sha256(package.data() + 128, manifestSize, material + 68);
         QC::Sha256(package.data() + kPayload, kElfSize, material + 100);
         QC::Sha256(material, sizeof(material), package.data() + 68);
     }
@@ -566,6 +567,32 @@ int main(int argc, char** argv)
     assert(cancelPid != 0 && cancelPid != pid);
     assert(processManager.cancel(cancelPid) == QC::Status::Success);
     assert(processManager.cancel(cancelPid) == QC::Status::NotFound);
+
+    auto networkPackage = makePackage();
+    constexpr char networkManifest[] = "{\"permissions\":[\"net.client\"]}";
+    static_assert(sizeof(networkManifest) - 1 <= kPayload - 128);
+    std::memcpy(networkPackage.data() + 128, networkManifest, sizeof(networkManifest) - 1);
+    write(networkPackage.data() + 28, sizeof(networkManifest) - 1, 8);
+    seal(networkPackage, sizeof(networkManifest) - 1);
+    const QC::u32 networkPid = processManager.spawn("network-process", 0, networkPackage.data(),
+                                                     networkPackage.size(), layout, input);
+    assert(networkPid != 0 && processManager.copySlot(networkPid, slotView));
+    const QC::PhysAddr networkTrampoline = pmm.allocatePage();
+    assert(networkTrampoline != 0);
+    assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
+                                 networkTrampoline, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    assert(processManager.activate(networkPid) == QC::Status::Success);
+    auto& portGrants = QK::App::PortGrants::instance();
+    QC::u64 portGrant = 0;
+    assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                            QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::Success);
+    assert(portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                             QK::App::PortGrantIntent::Client));
+    assert(processManager.terminate(networkPid, 0) == QC::Status::Success);
+    assert(portGrants.revokeForOwner(networkPid) == 0);
+    assert(processManager.reap(networkPid, managerExitCode) == QC::Status::Success);
+    pmm.freePage(networkTrampoline);
 
     assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessExit, 0) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));

@@ -742,8 +742,11 @@ This is all achievable without rewriting your networking layer.
 
 ### 6. Phase 1 Action Checklist (Execution)
 **Status correction:** Phase 1 is not complete. Existing port APIs and ingress filters
-are partial scaffolding: tokens are not issued or authenticated, socket
-ownership is not propagated, and monitor/release behavior needs end-to-end testing.
+are partial scaffolding: kernel-held, process-bound grants can be issued and
+revoked, but are not connected to application sockets or syscalls. Their use
+requires serialization with process management; SMP-safe identity and socket
+ownership propagation remain unresolved. Monitor/release behavior needs
+end-to-end testing.
 Application socket creation is disabled until those guarantees are implemented;
 kernel networking remains available. The unsafe experimental port monitor was
 removed until it can safely release all resources held by an owner.

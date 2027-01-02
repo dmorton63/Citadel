@@ -3,6 +3,7 @@
 #include "QKMemVMM.h"
 #include "QKCapLoader.h"
 #include "QKAppIpc.h"
+#include "QKAppPortGrants.h"
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
 #include "QKAppNet.h"
 #endif
@@ -112,6 +113,10 @@ namespace QK::App
                 return status;
             slot.exitCode = exitCode;
             slot.state = ProcessSlotState::Exited;
+            (void)PortGrants::instance().revokeForOwner(pid);
+#ifndef CITADEL_TEST_NO_NET_SYSCALLS
+            (void)NetManager::instance().closeForOwner(pid);
+#endif
             if (m_activePid == pid)
                 m_activePid = 0;
             return QC::Status::Success;
@@ -139,6 +144,7 @@ namespace QK::App
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
+            (void)PortGrants::instance().revokeForOwner(ownerPid);
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
@@ -170,6 +176,7 @@ namespace QK::App
             slot.permissions = 0;
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
+            (void)PortGrants::instance().revokeForOwner(ownerPid);
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
