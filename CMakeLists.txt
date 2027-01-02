@@ -281,6 +281,13 @@ target_include_directories(test_port_manager_registry PRIVATE
 )
 add_test(NAME port_manager_registry COMMAND test_port_manager_registry)
 
+add_executable(test_network_port_token
+    tools/tests/test_network_port_token.cpp
+    QNetwork/Src/QNetPortToken.cpp
+)
+target_include_directories(test_network_port_token PRIVATE QCCore/Include QKernel/Include)
+add_test(NAME network_port_token COMMAND test_network_port_token)
+
 add_executable(test_udp_dhcp_session
     tools/tests/test_udp_dhcp_session.cpp
 )

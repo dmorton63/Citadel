@@ -152,16 +152,15 @@ namespace QK
         // Kernel-side SC dispatch bridge for SYS_* style operations.
         QC::Status dispatch(const DispatchRequest &req, DispatchResult *outResult = nullptr);
 
-        // Port Manager Phase 1A scaffolding:
-        // validates a Network.OpenPort token and its scope against requested protocol/port.
-        bool parseNetworkOpenPortScope(const char *scope,
+        // Checks token fields only; this does not authenticate issuance or caller identity.
+        static bool parseNetworkOpenPortScope(const char *scope,
                            NetworkPortProtocol &outProtocol,
-                           QC::u16 &outPort) const;
-        bool validateNetworkOpenPortToken(const NetworkCapabilityToken &token,
+                           QC::u16 &outPort);
+        static bool validateNetworkOpenPortToken(const NetworkCapabilityToken &token,
                           NetworkPortProtocol requestedProtocol,
                           QC::u16 requestedPort,
                           QC::u32 requesterPid,
-                          QC::u64 nowMs = 0) const;
+                          QC::u64 nowMs = 0);
 
         bool initialized() const { return m_initialized; }
         Mode mode() const { return m_mode; }

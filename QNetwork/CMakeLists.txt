@@ -1,5 +1,6 @@
 add_library(QNetwork STATIC
     Src/QNetStack.cpp
+    Src/QNetPortToken.cpp
     Src/QNetEthernet.cpp
     Src/QNetIP.cpp
     Src/QNetTCP.cpp

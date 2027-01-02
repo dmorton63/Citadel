@@ -745,7 +745,9 @@ This is all achievable without rewriting your networking layer.
 are partial scaffolding: tokens are self-created and not authenticated, socket
 ownership is not propagated, and monitor/release behavior needs end-to-end testing.
 TCP listeners intentionally accept inbound connections, so listener policy also
-needs to be reconciled with the unsolicited-traffic requirement.
+needs to be reconciled with the unsolicited-traffic requirement. Preserve explicitly
+authorized TCP listeners and broker authorized application port access through
+the internal Port Manager; reject unsolicited traffic outside authorized listeners.
 
 - [x] Define `PortTableEntry` and storage container in runtime registry or dedicated manager module. [Owner: QEvent]
 - [ ] Add explicit port state transitions (`Closed -> Opening -> Open -> Closing -> Closed`) and reject invalid transitions. [Owner: QEvent]
