@@ -5,7 +5,6 @@
 #include "QNetStack.h"
 #include "QNetIP.h"
 #include "QCMemUtil.h"
-#include "QCString.h"
 #include "QKMemHeap.h"
 #include "QKRuntimeRegistries.h"
 #include "QKEntropy.h"
@@ -29,43 +28,6 @@ namespace QNet
             return regs.createProcess(proc) == kInternalNetworkOwnerPid;
         }
 
-        static void appendU16Dec(char *dst, QC::usize cap, QC::u16 value)
-        {
-            if (!dst || cap == 0)
-                return;
-            QC::usize len = QC::String::strlen(dst);
-            if (len >= cap - 1)
-                return;
-
-            char rev[6];
-            QC::usize n = 0;
-            QC::u32 v = value;
-            if (v == 0)
-                rev[n++] = '0';
-            else
-            {
-                while (v && n < sizeof(rev))
-                {
-                    rev[n++] = static_cast<char>('0' + (v % 10));
-                    v /= 10;
-                }
-            }
-
-            while (n > 0 && len + 1 < cap)
-                dst[len++] = rev[--n];
-            dst[len] = '\0';
-        }
-
-        static bool validateOpenToken(QC::u16 port, QC::u32 ownerPid)
-        {
-            if (port == 0 || ownerPid == 0)
-                return false;
-            char scope[16];
-            QC::String::memset(scope, 0, sizeof(scope));
-            QC::String::strncpy(scope, "UDP:", sizeof(scope) - 1);
-            appendU16Dec(scope, sizeof(scope), port);
-            return QC::String::strcmp(scope, "UDP:0") != 0;
-        }
     }
 
     // Byte swap utilities
@@ -181,12 +143,6 @@ namespace QNet
         binding->recvQueue = nullptr;
         binding->queued = 0;
 
-        if (!validateOpenToken(port, kInternalNetworkOwnerPid))
-        {
-            QK::Memory::Heap::instance().free(binding);
-            return nullptr;
-        }
-
         if (!Stack::instance().openManagedPort(Protocol::UDP, port, kInternalNetworkOwnerPid))
         {
             QK::Memory::Heap::instance().free(binding);
@@ -223,21 +179,6 @@ namespace QNet
                 break;
             }
         }
-    }
-
-    bool UDP::unbindByPort(QC::u16 port)
-    {
-        if (port == 0)
-            return false;
-        for (QC::usize i = 0; i < MAX_BINDINGS; ++i)
-        {
-            if (m_bindings[i] && m_bindings[i]->port == port)
-            {
-                unbind(m_bindings[i]);
-                return true;
-            }
-        }
-        return false;
     }
 
     QC::Status UDP::send(IPv4Address dest, QC::u16 destPort, QC::u16 sourcePort,

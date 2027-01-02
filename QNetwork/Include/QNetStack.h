@@ -4,7 +4,6 @@
 // Namespace: QNet
 
 #include "QCTypes.h"
-#include "QKSecurityCenter.h"
 
 namespace QK
 {
@@ -39,15 +38,6 @@ namespace QNet
         QC::u32 ownerPid = 0;
     };
 
-    struct PortRequest
-    {
-        Protocol protocol = Protocol::ICMP;
-        QC::u16 port = 0;
-        QC::u32 ownerPid = 0;
-        QK::SecurityCenter::NetworkCapabilityToken capability{};
-        QC::u64 nowMs = 0;
-    };
-
     class Stack
     {
     public:
@@ -71,7 +61,7 @@ namespace QNet
         // Best-effort port hygiene: close idle TCP listeners/half-open and ephemeral UDP binds.
         QC::usize closeUnusedPorts();
 
-        // Managed port lifecycle hooks used by transport layers.
+        // Legacy kernel transport lifecycle; not an application authorization boundary.
         bool openManagedPort(Protocol protocol, QC::u16 port, QC::u32 ownerPid);
         bool closeManagedPort(Protocol protocol, QC::u16 port);
         bool isManagedPortOpen(Protocol protocol, QC::u16 port) const;
@@ -87,14 +77,6 @@ namespace QNet
         ~Stack();
         Stack(const Stack &) = delete;
         Stack &operator=(const Stack &) = delete;
-
-        // Experimental scaffolding; not an authenticated application interface.
-        bool RequestPort(const PortRequest &request);
-        bool ReleasePort(Protocol protocol,
-                         QC::u16 port,
-                         QC::u32 ownerPid,
-                         const QK::SecurityCenter::NetworkCapabilityToken &capability);
-        QC::usize Monitor(QC::u64 nowMs);
 
         Ethernet *m_ethernet;
         IP *m_ip;

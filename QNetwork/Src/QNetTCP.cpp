@@ -5,7 +5,6 @@
 #include "QNetStack.h"
 #include "QNetIP.h"
 #include "QCMemUtil.h"
-#include "QCString.h"
 #include "QKMemHeap.h"
 #include "QKRuntimeRegistries.h"
 
@@ -14,37 +13,6 @@ namespace QNet
 
     namespace
     {
-        static bool appendPortScope(char *scope, QC::usize cap, QC::u16 port)
-        {
-            if (!scope || cap < 12)
-                return false;
-
-            QC::String::memset(scope, 0, cap);
-            QC::String::strncpy(scope, "TCP:", cap - 1);
-            char digits[6];
-            QC::String::memset(digits, 0, sizeof(digits));
-            QC::usize used = 0;
-            do
-            {
-                digits[used++] = static_cast<char>('0' + (port % 10));
-                port /= 10;
-            } while (port != 0 && used < sizeof(digits));
-
-            QC::usize at = 4;
-            while (used != 0 && at + 1 < cap)
-                scope[at++] = digits[--used];
-            scope[at] = '\0';
-            return at > 4;
-        }
-
-        static bool validateOpenToken(QC::u16 port, QC::u32 ownerPid)
-        {
-            if (port == 0 || ownerPid == 0)
-                return false;
-            char scope[16];
-            return appendPortScope(scope, sizeof(scope), port);
-        }
-
         static bool ensureInternalNetworkOwner(QK::Runtime::Registries &regs)
         {
             static constexpr QC::u32 kInternalNetworkOwnerPid = 1;
@@ -500,9 +468,6 @@ namespace QNet
         auto &regs = QK::Runtime::Registries::instance();
         if (localPort == 0 || !ensureInternalNetworkOwner(regs))
             return nullptr;
-        if (!validateOpenToken(localPort, kInternalNetworkOwnerPid))
-            return nullptr;
-
         QC::usize slot = 0;
         while (slot < MAX_CONNECTIONS && m_connections[slot])
             ++slot;

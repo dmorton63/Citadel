@@ -742,11 +742,11 @@ This is all achievable without rewriting your networking layer.
 
 ### 6. Phase 1 Action Checklist (Execution)
 **Status correction:** Phase 1 is not complete. Existing port APIs and ingress filters
-are partial scaffolding: tokens are self-created and not authenticated, socket
+are partial scaffolding: tokens are not issued or authenticated, socket
 ownership is not propagated, and monitor/release behavior needs end-to-end testing.
 Application socket creation is disabled until those guarantees are implemented;
-kernel networking remains available. The experimental port monitor is not run
-automatically until it can safely release all resources held by an owner.
+kernel networking remains available. The unsafe experimental port monitor was
+removed until it can safely release all resources held by an owner.
 TCP listeners intentionally accept inbound connections, so listener policy also
 needs to be reconciled with the unsolicited-traffic requirement. Preserve explicitly
 authorized TCP listeners and broker authorized application port access through
