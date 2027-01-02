@@ -52,6 +52,7 @@ static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
     alignas(4096) QC::u8 g_memory[kPhysicalPages * 4096] = {};
     QC::u64 g_testNowMs = 0;
     QC::u64 g_testSleepMs = 0;
+    QC::PhysAddr g_testCurrentAddressSpace = 0;
     QC::u64 testNowMs() { return g_testNowMs; }
     void testSleepMs(QC::u64 ms) { g_testSleepMs = ms; g_testNowMs += ms; }
 
@@ -118,6 +119,11 @@ static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
         seal(bytes);
         return bytes;
     }
+}
+
+QC::PhysAddr appTestCurrentAddressSpace()
+{
+    return g_testCurrentAddressSpace;
 }
 
 QC::u64 getHHDMOffset()
@@ -543,6 +549,8 @@ int main(int argc, char** argv)
     assert(processManager.copySlot(pid, slotView));
     assert(slotView.pid == pid && slotView.parentPid == 7 &&
            slotView.state == QK::App::ProcessSlotState::Prepared);
+    g_testCurrentAddressSpace = slotView.addressSpace;
+    assert(processManager.currentPid() == 0);
     assert(processManager.activate(pid) == QC::Status::Error);
     const QC::PhysAddr managerTrampoline = pmm.allocatePage();
     assert(managerTrampoline != 0);
@@ -552,8 +560,13 @@ int main(int argc, char** argv)
     assert(processManager.activate(pid) == QC::Status::Success);
     assert(processManager.copySlot(pid, slotView));
     assert(slotView.state == QK::App::ProcessSlotState::Running);
+    assert(processManager.currentPid() == pid);
+    g_testCurrentAddressSpace = kernelRoot;
+    assert(processManager.currentPid() == 0);
+    g_testCurrentAddressSpace = slotView.addressSpace;
     assert(processManager.activate(pid) == QC::Status::InvalidParam);
     assert(processManager.terminate(pid, 42) == QC::Status::Success);
+    assert(processManager.currentPid() == 0);
     assert(processManager.terminate(pid, 99) == QC::Status::InvalidParam);
     QC::i32 managerExitCode = -1;
     assert(processManager.reap(pid, managerExitCode) == QC::Status::Success);
@@ -583,16 +596,41 @@ int main(int argc, char** argv)
                                  networkTrampoline, PageFlags::Present | PageFlags::User) ==
            QC::Status::Success);
     assert(processManager.activate(networkPid) == QC::Status::Success);
+    g_testCurrentAddressSpace = slotView.addressSpace;
     auto& portGrants = QK::App::PortGrants::instance();
     QC::u64 portGrant = 0;
     assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                             QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::Success);
     assert(portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                              QK::App::PortGrantIntent::Client));
+    const QC::PhysAddr networkAddressSpace = slotView.addressSpace;
+    const QC::u32 otherPid = processManager.spawn("other-network-process", 0,
+                                                   networkPackage.data(), networkPackage.size(),
+                                                   layout, input);
+    assert(otherPid != 0 && processManager.copySlot(otherPid, slotView));
+    const QC::PhysAddr otherTrampoline = pmm.allocatePage();
+    assert(otherTrampoline != 0);
+    assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
+                                 otherTrampoline, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    assert(processManager.activate(otherPid) == QC::Status::Success);
+    assert(processManager.currentPid() == networkPid);
+    g_testCurrentAddressSpace = slotView.addressSpace;
+    assert(processManager.currentPid() == otherPid);
+    assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                              QK::App::PortGrantIntent::Client));
+    g_testCurrentAddressSpace = networkAddressSpace;
+    assert(portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                             QK::App::PortGrantIntent::Client));
+    assert(processManager.terminate(otherPid, 0) == QC::Status::Success);
+    assert(processManager.currentPid() == networkPid);
+    assert(processManager.reap(otherPid, managerExitCode) == QC::Status::Success);
+    pmm.freePage(otherTrampoline);
     assert(processManager.terminate(networkPid, 0) == QC::Status::Success);
     assert(portGrants.revokeForOwner(networkPid) == 0);
     assert(processManager.reap(networkPid, managerExitCode) == QC::Status::Success);
     pmm.freePage(networkTrampoline);
+    g_testCurrentAddressSpace = kernelRoot;
 
     assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessExit, 0) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));

@@ -46,6 +46,7 @@
 #ifdef CITADEL_RING3_SMOKE
 extern bool QKBootRunRing3Smoke();
 extern bool QKBootRunCapSmoke();
+extern bool QKBootRunCapIdentitySmoke();
 extern bool QKBootInstallCapSmokeGates();
 #endif
 
@@ -3012,6 +3013,15 @@ namespace QKBoot
             for (;;)
                 asm volatile("cli; hlt" ::: "memory");
         }
+        if (!QKBootRunCapIdentitySmoke())
+        {
+            if (g_Log)
+                g_Log("CAP process identity smoke: FAIL\r\n");
+            for (;;)
+                asm volatile("cli; hlt" ::: "memory");
+        }
+        if (g_Log)
+            g_Log("CAP process identity smoke: PASS\r\n");
 #endif
 
         auto &idt = QArch::IDT::instance();

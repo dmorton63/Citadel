@@ -364,6 +364,7 @@ add_executable(test_cap_image
 )
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_QFS_SYSCALLS=1)
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_NET_SYSCALLS=1)
+target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_APP_ADDRESS_SPACE=1)
 target_include_directories(test_cap_image PRIVATE
     QCCore/Include
     QKernel/Include

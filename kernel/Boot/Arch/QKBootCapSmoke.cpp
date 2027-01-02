@@ -355,6 +355,67 @@ bool QKBootRunCapSmoke()
     return ok;
 }
 
+bool QKBootRunCapIdentitySmoke()
+{
+    using namespace QK::Memory;
+    auto& pmm = PMM::instance();
+    auto& vmm = VMM::instance();
+    auto& processes = QK::App::ProcessManager::instance();
+    const QC::usize before = pmm.freePages();
+    const QC::PhysAddr original = vmm.currentAddressSpace();
+    const QC::usize packageSize = reinterpret_cast<QC::VirtAddr>(QKCapSmokePackageEnd) -
+                                  reinterpret_cast<QC::VirtAddr>(QKCapSmokePackage);
+    const char* argv[] = {"cap-smoke"};
+    const char* envv[] = {"MODE=identity"};
+    const QK::App::ContextInput input{1, argv, 1, envv, "/"};
+    const QK::App::ImageLayout layout{kBias, kContext, kStack, kStackTop, kTrampoline};
+    QC::u32 pids[2]{};
+    QC::PhysAddr spaces[2]{};
+    QC::PhysAddr trampolines[2]{};
+    for (QC::usize i = 0; i < 2; ++i)
+    {
+        pids[i] = processes.spawn("cap-identity", 0, QKCapSmokePackage,
+                                   packageSize, layout, input);
+        QK::App::ProcessSlotView slot{};
+        if (!pids[i] || !processes.copySlot(pids[i], slot) ||
+            !mapTrampoline(slot.addressSpace, trampolines[i]) ||
+            processes.activate(pids[i]) != QC::Status::Success)
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not prepare identity diagnostic");
+            stop();
+        }
+        spaces[i] = slot.addressSpace;
+    }
+    if (pids[0] == pids[1] || spaces[0] == spaces[1] || processes.currentPid() != 0 ||
+        !QArch::GDT::instance().setKernelStack(
+            reinterpret_cast<QC::VirtAddr>(g_entryStack + sizeof(g_entryStack)), 0) ||
+        vmm.switchAddressSpace(spaces[0]) != QC::Status::Success)
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not enter identity diagnostic");
+        stop();
+    }
+    const QC::i32 result = QKCapSmokeEnter(kCode, kStackTop - sizeof(QC::u64), kContext);
+    if (vmm.switchAddressSpace(original) != QC::Status::Success ||
+        !QArch::GDT::instance().setKernelStack(0, 0))
+    {
+        QC_LOG_FATAL("CapSmoke", "Could not restore identity diagnostic state");
+        stop();
+    }
+    bool ok = result == static_cast<QC::i32>(pids[0]) && processes.currentPid() == 0;
+    for (QC::usize i = 0; i < 2; ++i)
+    {
+        QC::i32 exitCode = 0;
+        if (processes.terminate(pids[i], 0) != QC::Status::Success ||
+            processes.reap(pids[i], exitCode) != QC::Status::Success)
+        {
+            QC_LOG_FATAL("CapSmoke", "Could not clean up identity diagnostic");
+            stop();
+        }
+        pmm.freePage(trampolines[i]);
+    }
+    return ok && pmm.freePages() == before;
+}
+
 bool QKBootRunCapNetSmoke()
 {
     using namespace QK::Memory;

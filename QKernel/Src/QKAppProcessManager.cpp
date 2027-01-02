@@ -8,6 +8,10 @@
 #include "QKAppNet.h"
 #endif
 
+#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
+extern QC::PhysAddr appTestCurrentAddressSpace();
+#endif
+
 namespace QK::App
 {
     ProcessManager& ProcessManager::instance()
@@ -91,7 +95,6 @@ namespace QK::App
             if (status == QC::Status::Success)
             {
                 slot.state = ProcessSlotState::Running;
-                m_activePid = pid;
                 return QC::Status::Success;
             }
             return status;
@@ -117,8 +120,6 @@ namespace QK::App
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(pid);
 #endif
-            if (m_activePid == pid)
-                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -148,8 +149,6 @@ namespace QK::App
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
-            if (m_activePid == pid)
-                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -180,8 +179,6 @@ namespace QK::App
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
-            if (m_activePid == pid)
-                m_activePid = 0;
             return QC::Status::Success;
         }
         return QC::Status::NotFound;
@@ -189,10 +186,19 @@ namespace QK::App
 
     QC::u32 ProcessManager::currentPid() const
     {
+#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
+        const QC::PhysAddr addressSpace = appTestCurrentAddressSpace();
+#else
+        const QC::PhysAddr addressSpace = Memory::VMM::instance().currentAddressSpace();
+#endif
+        if (!addressSpace)
+            return 0;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
-            if (m_slots[i].used && m_slots[i].pid == m_activePid)
-                return m_activePid;
+            const Slot& slot = m_slots[i];
+            if (slot.used && slot.state == ProcessSlotState::Running &&
+                slot.image.image().addressSpace() == addressSpace)
+                return slot.pid;
         }
         return 0;
     }

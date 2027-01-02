@@ -24,6 +24,8 @@ namespace QK::App
         ProcessSlotState state = ProcessSlotState::Empty;
     };
 
+    // Callers must serialize process operations and keep address spaces active
+    // until execution has stopped on every CPU.
     class ProcessManager
     {
     public:
@@ -63,6 +65,5 @@ namespace QK::App
 
         Slot m_slots[kMaxProcesses];
         QC::u32 m_nextPid = 1;
-        QC::u32 m_activePid = 0;
     };
 }

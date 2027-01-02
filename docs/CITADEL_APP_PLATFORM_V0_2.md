@@ -215,6 +215,10 @@ and graphics object handles are bridged to application processes.
 
 Application socket creation is temporarily disabled (`NotImplemented`) until
 Port Manager capability issuance and ownership enforcement are complete.
+Kernel-held grants are not yet connected to sockets. Process identity uses the
+executing address space, but process and grant operations still require
+serialization, and unsigned manifest permissions are not an independent
+authorization policy.
 Kernel networking remains available. When enabled, network operations require
 `net.client` or `net.server` according to the permission matrix. The opt-in
 `tools/cap_netrecv_qemu_smoke.py` previously ran a `net.client` CAP through the

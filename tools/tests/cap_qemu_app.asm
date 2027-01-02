@@ -30,6 +30,16 @@ _citadel_app_entry:
     mov rax, [rax]
     cmp dword [rax], 0x45444f4d
     jne .fail
+    cmp dword [rax + 5], 0x6e656469
+    jne .check_network_mode
+    cmp dword [rax + 9], 0x79746974
+    jne .fail
+    cmp byte [rax + 13], 0
+    jne .fail
+    mov eax, 0x0101
+    int 0x80
+    ret
+.check_network_mode:
     cmp dword [rax + 5], 0x7274656e
     jne .standard_mode
     cmp dword [rax + 9], 0x00766365

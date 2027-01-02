@@ -746,7 +746,12 @@ are partial scaffolding: kernel-held, process-bound grants can be issued and
 revoked, but are not connected to application sockets or syscalls. Their use
 requires serialization with process management; SMP-safe identity and socket
 ownership propagation remain unresolved. Monitor/release behavior needs
-end-to-end testing.
+end-to-end testing. Caller identity is derived from the executing address
+space, but process and grant operations still require external serialization
+and process teardown must wait until the address space is inactive on all CPUs.
+CAP manifests are unsigned and their requested permissions currently become
+process permissions without independent authorization; do not treat them as
+trusted port policy when enabling application networking.
 Application socket creation is disabled until those guarantees are implemented;
 kernel networking remains available. The unsafe experimental port monitor was
 removed until it can safely release all resources held by an owner.
