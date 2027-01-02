@@ -800,6 +800,7 @@ the internal Port Manager; reject unsolicited traffic outside authorized listene
 - [ ] Checklist items 15-16 (tests + rollout gate + debug metrics): add command-driven validation hooks in `QKernel/Src/QKCmdDebugTest.cpp` and operational visibility/reporting in `QKernel/Src/QKCommandCenter.cpp`.
 
 ## Maybe
+- [ ] Citadel Function Reference: generate a Markdown index of declarations grouped by module, including parameters, return types, descriptions, and links to headers and implementations. Distinguish public, internal, syscall, and privileged functions using verified implementation and ABI information.
 - [ ] #12 (MVP part A)** Compute `golden_manifest_digest` deterministically and log/measure it (even before sealing exists). (sources: [backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md](backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md#L47))
 - [ ] #12 (MVP part B, BLOCKED on persistence)** Seal + store blob; implement unseal policy checks. (sources: [backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md](backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md#L48))
 - [ ] #12 TPM sealing for golden-config hashes** (needs persistent storage for the sealed blob, but we can compute/log digests now). (sources: [backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md](backups/todo_archive_2026-03-25/TODO_BRAINSTORM_2026-03-08.md#L29))
