@@ -748,14 +748,17 @@ propagation remain unresolved. Monitor/release behavior needs end-to-end testing
 Caller identity is derived from the executing address
 space. Process and grant table operations share a nonblocking, fail-closed
 guard; process teardown must still wait until the address space is inactive on
-all CPUs, and socket operations must hold authorization through their effects.
+all CPUs (local active-address-space teardown is rejected), and socket operations
+must hold authorization through their effects.
 CAP manifests are unsigned and their requested permissions currently become
 process permissions without independent authorization; do not treat them as
 trusted port policy when enabling application networking.
 Require explicit local approval of the exact app package before granting its
 network permissions; an approval workflow and protected storage are not yet
 implemented. Grant issuance denies all real processes until that approval can
-be established; host lifecycle tests use a test-only simulated approval.
+be established; host lifecycle tests use a test-only simulated approval. Process
+identity records a SHA-256 digest of the complete validated package snapshot,
+but approval and grants are not yet bound to that digest.
 Application socket creation is disabled until those guarantees are implemented;
 kernel networking remains available. The unsafe experimental port monitor was
 removed until it can safely release all resources held by an owner.

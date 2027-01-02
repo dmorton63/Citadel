@@ -1,5 +1,7 @@
 #include "QKAppProcessManager.h"
 #include "QCString.h"
+#include "QCSha256.h"
+#include "QKMemHeap.h"
 #include "QKMemVMM.h"
 #include "QKCapLoader.h"
 #include "QKAppIpc.h"
@@ -15,6 +17,33 @@ extern QC::PhysAddr appTestCurrentAddressSpace();
 
 namespace QK::App
 {
+    namespace
+    {
+        QC::PhysAddr currentAddressSpace()
+        {
+#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
+            return appTestCurrentAddressSpace();
+#else
+            return Memory::VMM::instance().currentAddressSpace();
+#endif
+        }
+
+        struct PackageSnapshot
+        {
+            QC::u8* bytes = nullptr;
+
+            PackageSnapshot() = default;
+            PackageSnapshot(const PackageSnapshot&) = delete;
+            PackageSnapshot& operator=(const PackageSnapshot&) = delete;
+
+            ~PackageSnapshot()
+            {
+                if (bytes)
+                    Memory::Heap::instance().free(bytes);
+            }
+        };
+    }
+
     ProcessManager& ProcessManager::instance()
     {
         static ProcessManager manager;
@@ -34,9 +63,18 @@ namespace QK::App
                                   const QC::u8* bytes, QC::usize size,
                                   const ImageLayout& layout, const ContextInput& context)
     {
-        Cap::Package packageInfo;
-        if (Cap::validate(bytes, size, packageInfo) != Cap::ValidationError::None)
+        if (!bytes || size == 0 || size > ~QC::usize{0} - 15)
             return 0;
+        PackageSnapshot snapshot;
+        snapshot.bytes = static_cast<QC::u8*>(Memory::Heap::instance().allocate(size));
+        if (!snapshot.bytes)
+            return 0;
+        QC::String::memcpy(snapshot.bytes, bytes, size);
+        Cap::Package packageInfo;
+        if (Cap::validate(snapshot.bytes, size, packageInfo) != Cap::ValidationError::None)
+            return 0;
+        QC::u8 packageDigest[32];
+        QC::Sha256(snapshot.bytes, size, packageDigest);
         Detail::LifecycleGuard guard;
         if (!guard)
             return 0;
@@ -56,9 +94,10 @@ namespace QK::App
             slot.state = ProcessSlotState::Prepared;
             slot.permissions = packageInfo.permissions;
             slot.approvedNetworkPermissions = 0;
+            QC::String::memcpy(slot.packageDigest, packageDigest, sizeof(slot.packageDigest));
             QC::String::strncpy(slot.name, name ? name : "process", sizeof(slot.name) - 1);
 
-            const QC::Status status = slot.image.prepare(bytes, size, layout, context);
+            const QC::Status status = slot.image.prepare(snapshot.bytes, size, layout, context);
             if (status != QC::Status::Success)
             {
                 if (slot.image.state() == ProcessImageState::CleanupRequired)
@@ -70,6 +109,7 @@ namespace QK::App
                         slot.parentPid = 0;
                         slot.permissions = 0;
                         slot.approvedNetworkPermissions = 0;
+                        QC::String::memset(slot.packageDigest, 0, sizeof(slot.packageDigest));
                         slot.state = ProcessSlotState::Empty;
                     }
                     else
@@ -84,6 +124,7 @@ namespace QK::App
                     slot.parentPid = 0;
                     slot.permissions = 0;
                     slot.approvedNetworkPermissions = 0;
+                    QC::String::memset(slot.packageDigest, 0, sizeof(slot.packageDigest));
                     slot.state = ProcessSlotState::Empty;
                 }
                 return 0;
@@ -126,6 +167,8 @@ namespace QK::App
                 continue;
             if (slot.state != ProcessSlotState::Running)
                 return QC::Status::InvalidParam;
+            if (slot.image.image().addressSpace() == currentAddressSpace())
+                return QC::Status::Busy;
             const QC::Status status = slot.image.finishExecution();
             if (status != QC::Status::Success)
                 return status;
@@ -153,6 +196,8 @@ namespace QK::App
                 continue;
             if (slot.state != ProcessSlotState::Prepared)
                 return QC::Status::InvalidParam;
+            if (slot.image.image().addressSpace() == currentAddressSpace())
+                return QC::Status::Busy;
             const QC::Status status = slot.image.release();
             if (status != QC::Status::Success)
                 return status;
@@ -163,6 +208,7 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.approvedNetworkPermissions = 0;
+            QC::String::memset(slot.packageDigest, 0, sizeof(slot.packageDigest));
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
             (void)PortGrants::instance().revokeForOwnerLocked(ownerPid);
@@ -186,6 +232,8 @@ namespace QK::App
                 continue;
             if (slot.state != ProcessSlotState::Exited)
                 return QC::Status::Busy;
+            if (slot.image.image().addressSpace() == currentAddressSpace())
+                return QC::Status::Busy;
             const QC::Status status = slot.image.release();
             if (status != QC::Status::Success)
                 return status;
@@ -197,6 +245,7 @@ namespace QK::App
             slot.exitCode = 0;
             slot.permissions = 0;
             slot.approvedNetworkPermissions = 0;
+            QC::String::memset(slot.packageDigest, 0, sizeof(slot.packageDigest));
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
             (void)PortGrants::instance().revokeForOwnerLocked(ownerPid);
@@ -216,11 +265,7 @@ namespace QK::App
 
     QC::u32 ProcessManager::currentPidLocked() const
     {
-#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
-        const QC::PhysAddr addressSpace = appTestCurrentAddressSpace();
-#else
-        const QC::PhysAddr addressSpace = Memory::VMM::instance().currentAddressSpace();
-#endif
+        const QC::PhysAddr addressSpace = currentAddressSpace();
         if (!addressSpace)
             return 0;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
@@ -269,6 +314,7 @@ namespace QK::App
                 out = {slot.pid, slot.parentPid, slot.exitCode,
                        slot.image.image().addressSpace(), slot.permissions, slot.state,
                        slot.approvedNetworkPermissions};
+                QC::String::memcpy(out.packageDigest, slot.packageDigest, sizeof(out.packageDigest));
                 return true;
             }
         }
@@ -288,9 +334,13 @@ namespace QK::App
         {
             const Slot& slot = m_slots[i];
             if (slot.used)
-                out[count++] = {slot.pid, slot.parentPid, slot.exitCode,
-                                slot.image.image().addressSpace(), slot.permissions, slot.state,
-                                slot.approvedNetworkPermissions};
+            {
+                ProcessSlotView& view = out[count++];
+                view = {slot.pid, slot.parentPid, slot.exitCode,
+                        slot.image.image().addressSpace(), slot.permissions, slot.state,
+                        slot.approvedNetworkPermissions};
+                QC::String::memcpy(view.packageDigest, slot.packageDigest, sizeof(view.packageDigest));
+            }
         }
         return QC::Status::Success;
     }

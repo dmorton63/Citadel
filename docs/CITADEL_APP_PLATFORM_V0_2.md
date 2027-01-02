@@ -223,6 +223,10 @@ authorization policy. Network permissions will require explicit local approval
 of the exact app package; that approval workflow is not implemented yet.
 Grant issuance therefore denies real processes, including those that request
 network permissions in their manifest.
+The process manager validates and maps a private package snapshot and records
+the SHA-256 digest of its complete bytes. This digest identifies the snapshot;
+it is not a signature or an approval, and grants are not yet bound to it.
+Callers must keep the source readable and stable while `spawn` runs.
 Kernel networking remains available. When enabled, network operations require
 `net.client` or `net.server` according to the permission matrix. The opt-in
 `tools/cap_netrecv_qemu_smoke.py` previously ran a `net.client` CAP through the

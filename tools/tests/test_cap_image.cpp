@@ -4,6 +4,7 @@
 #include <cassert>
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -28,6 +29,7 @@
 #include "QKSyscallABI.h"
 #include "QKTime.h"
 #include "QKMemPMM.h"
+#include "QKMemHeap.h"
 #include "QKMemPaging.h"
 #include "QKMemTranslator.h"
 #include "QKMemVMM.h"
@@ -56,6 +58,8 @@ static_assert(offsetof(QK::Syscall::NetRecvMetadata, truncated) == 14);
     QC::u64 g_testNowMs = 0;
     QC::u64 g_testSleepMs = 0;
     QC::PhysAddr g_testCurrentAddressSpace = 0;
+    bool g_failSnapshotAllocation = false;
+    QC::usize g_snapshotAllocations = 0;
     QC::u64 testNowMs() { return g_testNowMs; }
     void testSleepMs(QC::u64 ms) { g_testSleepMs = ms; g_testNowMs += ms; }
 
@@ -146,6 +150,35 @@ namespace QC
     void Logger::info(const char*, const char*, ...) {}
     void Logger::error(const char*, const char*, ...) {}
     void Logger::fatal(const char*, const char*, ...) {}
+}
+
+namespace QK::Memory
+{
+    Heap::Heap() = default;
+    Heap::~Heap() = default;
+    Heap& Heap::instance()
+    {
+        static Heap heap;
+        return heap;
+    }
+    void* Heap::allocate(QC::usize size)
+    {
+        if (g_failSnapshotAllocation)
+            return nullptr;
+        void* result = std::malloc(size);
+        if (result)
+            ++g_snapshotAllocations;
+        return result;
+    }
+    void Heap::free(void* ptr)
+    {
+        if (ptr)
+        {
+            assert(g_snapshotAllocations != 0);
+            --g_snapshotAllocations;
+            std::free(ptr);
+        }
+    }
 }
 
 int main(int argc, char** argv)
@@ -545,6 +578,17 @@ int main(int argc, char** argv)
     auto& processManager = QK::App::ProcessManager::instance();
     QK::App::ProcessSlotView slotView{};
     assert(processManager.spawn("invalid", 0, nullptr, 0, layout, input) == 0);
+    assert(processManager.spawn("oversized", 0, package.data(), ~QC::usize{0},
+                                layout, input) == 0);
+    g_failSnapshotAllocation = true;
+    assert(processManager.spawn("no-snapshot", 0, package.data(), package.size(), layout, input) == 0);
+    g_failSnapshotAllocation = false;
+    assert(g_snapshotAllocations == 0);
+    auto corruptSnapshot = package;
+    corruptSnapshot[kPayload + kCodeOffset] ^= 1;
+    assert(processManager.spawn("corrupt-snapshot", 0, corruptSnapshot.data(),
+                                corruptSnapshot.size(), layout, input) == 0);
+    assert(g_snapshotAllocations == 0);
     assert(processManager.copySlot(1, slotView) == false);
     const QC::u32 pid = processManager.spawn("test-process", 7, package.data(),
                                              package.size(), layout, input);
@@ -568,10 +612,16 @@ int main(int argc, char** argv)
     assert(processManager.currentPid() == 0);
     g_testCurrentAddressSpace = slotView.addressSpace;
     assert(processManager.activate(pid) == QC::Status::InvalidParam);
+    assert(processManager.terminate(pid, 42) == QC::Status::Busy);
+    assert(processManager.currentPid() == pid);
+    g_testCurrentAddressSpace = kernelRoot;
     assert(processManager.terminate(pid, 42) == QC::Status::Success);
+    g_testCurrentAddressSpace = slotView.addressSpace;
     assert(processManager.currentPid() == 0);
     assert(processManager.terminate(pid, 99) == QC::Status::InvalidParam);
     QC::i32 managerExitCode = -1;
+    assert(processManager.reap(pid, managerExitCode) == QC::Status::Busy);
+    g_testCurrentAddressSpace = kernelRoot;
     assert(processManager.reap(pid, managerExitCode) == QC::Status::Success);
     assert(managerExitCode == 42);
     pmm.freePage(managerTrampoline);
@@ -581,6 +631,10 @@ int main(int argc, char** argv)
                                                    package.data(), package.size(),
                                                    layout, input);
     assert(cancelPid != 0 && cancelPid != pid);
+    assert(processManager.copySlot(cancelPid, slotView));
+    g_testCurrentAddressSpace = slotView.addressSpace;
+    assert(processManager.cancel(cancelPid) == QC::Status::Busy);
+    g_testCurrentAddressSpace = kernelRoot;
     assert(processManager.cancel(cancelPid) == QC::Status::Success);
     assert(processManager.cancel(cancelPid) == QC::Status::NotFound);
 
@@ -593,6 +647,17 @@ int main(int argc, char** argv)
     const QC::u32 networkPid = processManager.spawn("network-process", 0, networkPackage.data(),
                                                      networkPackage.size(), layout, input);
     assert(networkPid != 0 && processManager.copySlot(networkPid, slotView));
+    QC::u8 networkDigest[32]{};
+    QC::Sha256(networkPackage.data(), networkPackage.size(), networkDigest);
+    assert(std::memcmp(slotView.packageDigest, networkDigest, sizeof(networkDigest)) == 0);
+    const QC::u8 originalCode = networkPackage[kPayload + kCodeOffset];
+    networkPackage[kPayload + kCodeOffset] ^= 1;
+    QC::u8 mappedCode = 0;
+    assert(vmm.copyFromUser(slotView.addressSpace, &mappedCode, kBias + 0x1003, 1) ==
+           QC::Status::Success);
+    assert(mappedCode == originalCode);
+    networkPackage[kPayload + kCodeOffset] = originalCode;
+    assert(g_snapshotAllocations == 0);
     const QC::PhysAddr networkTrampoline = pmm.allocatePage();
     assert(networkTrampoline != 0);
     assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
@@ -643,6 +708,7 @@ int main(int argc, char** argv)
     QC::usize snapshotCount = 0;
     assert(processManager.copySlots(snapshot, 2, snapshotCount) == QC::Status::Success);
     assert(snapshotCount == 1 && snapshot[0].pid == networkPid);
+    assert(std::memcmp(snapshot[0].packageDigest, networkDigest, sizeof(networkDigest)) == 0);
     assert(processManager.setNetworkApprovalForTest(networkPid, 0) == QC::Status::Success);
     assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                               QK::App::PortGrantIntent::Client));
@@ -653,10 +719,14 @@ int main(int argc, char** argv)
     assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                             QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::Success);
     const QC::PhysAddr networkAddressSpace = slotView.addressSpace;
+    auto otherPackage = networkPackage;
+    otherPackage[kPayload + kCodeOffset] ^= 1;
+    seal(otherPackage, sizeof(networkManifest) - 1);
     const QC::u32 otherPid = processManager.spawn("other-network-process", 0,
-                                                   networkPackage.data(), networkPackage.size(),
+                                                   otherPackage.data(), otherPackage.size(),
                                                    layout, input);
     assert(otherPid != 0 && processManager.copySlot(otherPid, slotView));
+    assert(std::memcmp(slotView.packageDigest, networkDigest, sizeof(networkDigest)) != 0);
     const QC::PhysAddr otherTrampoline = pmm.allocatePage();
     assert(otherTrampoline != 0);
     assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
@@ -677,6 +747,7 @@ int main(int argc, char** argv)
     assert(processManager.currentPid() == networkPid);
     assert(processManager.reap(otherPid, managerExitCode) == QC::Status::Success);
     pmm.freePage(otherTrampoline);
+    g_testCurrentAddressSpace = kernelRoot;
     assert(processManager.terminate(networkPid, 0) == QC::Status::Success);
     assert(processManager.copySlot(networkPid, slotView));
     assert(slotView.approvedNetworkPermissions == 0);
@@ -691,6 +762,7 @@ int main(int argc, char** argv)
     assert(replacementPid != 0 && replacementPid != networkPid);
     assert(processManager.copySlot(replacementPid, slotView));
     assert(slotView.addressSpace == networkAddressSpace);
+    assert(std::memcmp(slotView.packageDigest, networkDigest, sizeof(networkDigest)) == 0);
     assert((slotView.permissions & QK::Cap::PermissionNetClient) != 0);
     assert(slotView.approvedNetworkPermissions == 0);
     const QC::PhysAddr replacementTrampoline = pmm.allocatePage();
@@ -705,6 +777,7 @@ int main(int argc, char** argv)
            QC::Status::Success);
     assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                               QK::App::PortGrantIntent::Client));
+    g_testCurrentAddressSpace = kernelRoot;
     assert(processManager.terminate(replacementPid, 0) == QC::Status::Success);
     assert(processManager.reap(replacementPid, managerExitCode) == QC::Status::Success);
     pmm.freePage(replacementTrampoline);

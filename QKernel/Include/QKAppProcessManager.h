@@ -23,10 +23,12 @@ namespace QK::App
         QC::u64 permissions = 0;
         ProcessSlotState state = ProcessSlotState::Empty;
         QC::u64 approvedNetworkPermissions = 0;
+        QC::u8 packageDigest[32] = {}; // SHA-256 of the complete validated package snapshot.
     };
 
-    // Callers must keep address spaces active until execution has stopped on
-    // every CPU. Contended lifecycle operations fail rather than wait.
+    // Inputs must remain readable and stable while spawn runs. Callers must keep
+    // address spaces active until execution has stopped on every CPU.
+    // Contended lifecycle operations fail rather than wait.
     class ProcessManager
     {
     public:
@@ -62,6 +64,7 @@ namespace QK::App
             QC::u64 permissions = 0;
             // Production approval remains unavailable until package-bound policy exists.
             QC::u64 approvedNetworkPermissions = 0;
+            QC::u8 packageDigest[32] = {};
             char name[32] = {};
             ProcessImage<256> image;
         };
