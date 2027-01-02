@@ -98,6 +98,7 @@ namespace QNet
         // Port management
         UDPBinding *bind(QC::u16 port);
         void unbind(UDPBinding *binding);
+        bool unbindByPort(QC::u16 port);
 
         // Data transfer
         QC::Status send(IPv4Address dest, QC::u16 destPort, QC::u16 sourcePort,

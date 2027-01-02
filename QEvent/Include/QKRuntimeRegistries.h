@@ -161,6 +161,7 @@ namespace QK::Runtime
         QC::u8 capabilityToken[16] = {0};
         PortState state = PortState::Closed;
         QC::u64 timestampOpenedMs = 0;
+        QC::u64 expiresAtMs = 0;
     };
 
     using PortTableEntry = PortRecord;
@@ -239,6 +240,12 @@ namespace QK::Runtime
                        const QC::u8 capabilityToken[16],
                        QC::u64 openedAtMs,
                        PortState initialState = PortState::Open);
+        bool registerPortRequest(PortProtocol protocol,
+                                 QC::u16 port,
+                                 QC::u32 ownerPid,
+                                 const QC::u8 capabilityToken[16],
+                                 QC::u64 openedAtMs,
+                                 QC::u64 expiresAtMs);
         bool unregisterPort(PortProtocol protocol, QC::u16 port);
         bool transitionPortState(PortProtocol protocol, QC::u16 port, PortState newState);
         static bool isValidPortStateTransition(PortState from, PortState to);

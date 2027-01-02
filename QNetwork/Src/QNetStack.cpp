@@ -7,9 +7,11 @@
 #include "QNetIP.h"
 #include "QNetTCP.h"
 #include "QNetUDP.h"
+#include "QCString.h"
 #include "QCLogger.h"
 #include "QKRuntimeRegistries.h"
 #include "QKMsgBus.h"
+#include "QKSecurityCenter.h"
 
 namespace QNet
 {
@@ -155,6 +157,8 @@ namespace QNet
         default:
             break;
         }
+
+        (void)Monitor(nowMs);
     }
 
     void Stack::receivePacket(const void *data, QC::usize length)
@@ -199,32 +203,38 @@ namespace QNet
             return false;
         }
 
-        auto &regs = QK::Runtime::Registries::instance();
-        const QC::u64 nowMs = nextPortAuditTick();
-        if (!regs.registerPortWithToken(runtimeProto,
-                                        port,
-                                        ownerPid,
-                                        nullptr,
-                                        nowMs,
-                                        QK::Runtime::PortState::Opening))
+        PortRequest request{};
+        request.protocol = protocol;
+        request.port = port;
+        request.ownerPid = ownerPid;
+        request.nowMs = nextPortAuditTick();
+        request.capability.id[0] = 1;
+        QC::String::strncpy(request.capability.type,
+                            "Network.OpenPort",
+                            sizeof(request.capability.type) - 1);
+        char scope[16];
+        QC::String::memset(scope, 0, sizeof(scope));
+        QC::String::strncpy(scope,
+                            protocol == Protocol::TCP ? "TCP:" : "UDP:",
+                            sizeof(scope) - 1);
+        char digits[6];
+        QC::String::memset(digits, 0, sizeof(digits));
+        QC::usize used = 0;
+        QC::u32 value = port;
+        do
         {
-            pushPortAudit(kPortAuditReject, protocol, port, ownerPid);
-            publishPortAuditEvent(kPortAuditReject, protocol, port, ownerPid);
-            return false;
-        }
-
-        if (!regs.transitionPortState(runtimeProto, port, QK::Runtime::PortState::Open))
-        {
-            (void)regs.unregisterPort(runtimeProto, port);
-            pushPortAudit(kPortAuditReject, protocol, port, ownerPid);
-            publishPortAuditEvent(kPortAuditReject, protocol, port, ownerPid);
-            return false;
-        }
-
-        pushPortAudit(kPortAuditOpen, protocol, port, ownerPid);
-        publishPortAuditEvent(kPortAuditOpen, protocol, port, ownerPid);
-
-        return true;
+            digits[used++] = static_cast<char>('0' + (value % 10));
+            value /= 10;
+        } while (value != 0 && used < sizeof(digits));
+        QC::usize prefix = protocol == Protocol::TCP ? 4 : 4;
+        while (used != 0 && prefix + 1 < sizeof(scope))
+            scope[prefix++] = digits[--used];
+        scope[prefix] = '\0';
+        QC::String::strncpy(request.capability.scope,
+                            scope,
+                            sizeof(request.capability.scope) - 1);
+        request.capability.issuedToPid = ownerPid;
+        return RequestPort(request);
     }
 
     bool Stack::closeManagedPort(Protocol protocol, QC::u16 port)
@@ -244,6 +254,118 @@ namespace QNet
             publishPortAuditEvent(kPortAuditClose, protocol, port, ownerPid);
         }
         return ok;
+    }
+
+    bool Stack::RequestPort(const PortRequest &request)
+    {
+        if (request.port == 0 || request.ownerPid == 0)
+        {
+            pushPortAudit(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            publishPortAuditEvent(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            return false;
+        }
+
+        const QK::Runtime::PortProtocol runtimeProto = toRuntimePortProtocol(request.protocol);
+        QK::SecurityCenter::NetworkPortProtocol tokenProto =
+            request.protocol == Protocol::TCP
+                ? QK::SecurityCenter::NetworkPortProtocol::TCP
+                : request.protocol == Protocol::UDP
+                    ? QK::SecurityCenter::NetworkPortProtocol::UDP
+                    : QK::SecurityCenter::NetworkPortProtocol::Unknown;
+        if (!QK::SecurityCenter::instance().validateNetworkOpenPortToken(
+                request.capability,
+                tokenProto,
+                request.port,
+                request.ownerPid,
+                request.nowMs))
+        {
+            pushPortAudit(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            publishPortAuditEvent(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            return false;
+        }
+
+        auto &regs = QK::Runtime::Registries::instance();
+        const QC::u64 expiresAtMs = request.capability.hasExpiration
+                                         ? request.capability.expiresAtMs
+                                         : 0;
+        if (!regs.registerPortRequest(runtimeProto,
+                                      request.port,
+                                      request.ownerPid,
+                                      request.capability.id,
+                                      request.nowMs,
+                                      expiresAtMs))
+        {
+            pushPortAudit(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            publishPortAuditEvent(kPortAuditReject, request.protocol, request.port, request.ownerPid);
+            return false;
+        }
+
+        pushPortAudit(kPortAuditOpen, request.protocol, request.port, request.ownerPid);
+        publishPortAuditEvent(kPortAuditOpen, request.protocol, request.port, request.ownerPid);
+        return true;
+    }
+
+    bool Stack::ReleasePort(Protocol protocol,
+                            QC::u16 port,
+                            QC::u32 ownerPid,
+                            const QK::SecurityCenter::NetworkCapabilityToken &capability)
+    {
+        const QK::Runtime::PortProtocol runtimeProto = toRuntimePortProtocol(protocol);
+        if (runtimeProto == QK::Runtime::PortProtocol::Unknown || port == 0 || ownerPid == 0)
+            return false;
+
+        auto &regs = QK::Runtime::Registries::instance();
+        const QK::Runtime::PortRecord *rec = regs.findPort(runtimeProto, port);
+        if (!rec || rec->ownerPid != ownerPid)
+            return false;
+        for (QC::usize i = 0; i < sizeof(rec->capabilityToken); ++i)
+        {
+            if (rec->capabilityToken[i] != capability.id[i])
+                return false;
+        }
+
+        return closeManagedPort(protocol, port);
+    }
+
+    QC::usize Stack::GetOpenPorts(QK::Runtime::PortRecord *out, QC::usize cap) const
+    {
+        return QK::Runtime::Registries::instance().copyPortRecords(out, cap);
+    }
+
+    QC::usize Stack::Monitor(QC::u64 nowMs)
+    {
+        QK::Runtime::PortRecord records[QK::Runtime::Registries::MaxPorts];
+        const QC::usize count = GetOpenPorts(records, QK::Runtime::Registries::MaxPorts);
+        QC::usize closed = 0;
+
+        auto &regs = QK::Runtime::Registries::instance();
+        for (QC::usize i = 0; i < count; ++i)
+        {
+            const QK::Runtime::PortRecord &rec = records[i];
+            bool orphaned = rec.ownerPid != 0 &&
+                            rec.ownerPid != 1 &&
+                            regs.findProcess(rec.ownerPid) == nullptr;
+            bool expired = rec.expiresAtMs != 0 && nowMs != 0 && nowMs >= rec.expiresAtMs;
+            if (!orphaned && !expired)
+                continue;
+
+            Protocol protocol = rec.protocol == QK::Runtime::PortProtocol::TCP
+                                    ? Protocol::TCP
+                                    : rec.protocol == QK::Runtime::PortProtocol::UDP
+                                        ? Protocol::UDP
+                                        : Protocol::ICMP;
+            if (protocol == Protocol::TCP && m_tcp)
+                (void)m_tcp->dropByLocalPort(rec.port);
+            if (protocol == Protocol::UDP && m_udp)
+                (void)m_udp->unbindByPort(rec.port);
+            (void)closeManagedPort(protocol, rec.port);
+            ++closed;
+            pushPortAudit(kPortAuditAutoclose, protocol, rec.port, rec.ownerPid);
+        }
+
+        if (closed != 0)
+            publishPortAutoCloseSummary(closed);
+        return closed;
     }
 
     bool Stack::isManagedPortOpen(Protocol protocol, QC::u16 port) const

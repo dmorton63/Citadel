@@ -4,6 +4,15 @@
 // Namespace: QNet
 
 #include "QCTypes.h"
+#include "QKSecurityCenter.h"
+
+namespace QK
+{
+    namespace Runtime
+    {
+        struct PortRecord;
+    }
+}
 
 namespace QNet
 {
@@ -28,6 +37,15 @@ namespace QNet
         Protocol protocol = Protocol::ICMP;
         QC::u16 port = 0;
         QC::u32 ownerPid = 0;
+    };
+
+    struct PortRequest
+    {
+        Protocol protocol = Protocol::ICMP;
+        QC::u16 port = 0;
+        QC::u32 ownerPid = 0;
+        QK::SecurityCenter::NetworkCapabilityToken capability{};
+        QC::u64 nowMs = 0;
     };
 
     class Stack
@@ -57,6 +75,13 @@ namespace QNet
         bool openManagedPort(Protocol protocol, QC::u16 port, QC::u32 ownerPid);
         bool closeManagedPort(Protocol protocol, QC::u16 port);
         bool isManagedPortOpen(Protocol protocol, QC::u16 port) const;
+        bool RequestPort(const PortRequest &request);
+        bool ReleasePort(Protocol protocol,
+                        QC::u16 port,
+                        QC::u32 ownerPid,
+                        const QK::SecurityCenter::NetworkCapabilityToken &capability);
+        QC::usize GetOpenPorts(QK::Runtime::PortRecord *out, QC::usize cap) const;
+        QC::usize Monitor(QC::u64 nowMs);
         QC::usize copyPortAuditEvents(PortAuditEvent *out, QC::usize max) const;
 
         // NIC driver callback

@@ -225,6 +225,21 @@ namespace QNet
         }
     }
 
+    bool UDP::unbindByPort(QC::u16 port)
+    {
+        if (port == 0)
+            return false;
+        for (QC::usize i = 0; i < MAX_BINDINGS; ++i)
+        {
+            if (m_bindings[i] && m_bindings[i]->port == port)
+            {
+                unbind(m_bindings[i]);
+                return true;
+            }
+        }
+        return false;
+    }
+
     QC::Status UDP::send(IPv4Address dest, QC::u16 destPort, QC::u16 sourcePort,
                          const void *data, QC::usize length)
     {

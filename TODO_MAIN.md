@@ -741,29 +741,29 @@ You need to add:
 This is all achievable without rewriting your networking layer.
 
 ### 6. Phase 1 Action Checklist (Execution)
-- [ ] Define `PortTableEntry` and storage container in runtime registry or dedicated manager module. [Owner: QEvent]
-- [ ] Add explicit port state transitions (`Closed -> Opening -> Open -> Closing -> Closed`) and reject invalid transitions. [Owner: QEvent]
-- [ ] Implement `Network.OpenPort` capability token shape (id/type/scope/issued_to/expiration) and validation helpers. [Owner: QSecurityCenter]
-- [ ] Add capability scope parser for `TCP:<port>` / `UDP:<port>` and wildcard policy rules if needed. [Owner: QSecurityCenter]
-- [ ] Introduce Port Manager service API: `RequestPort`, `ReleasePort`, `GetOpenPorts`, `Monitor`. [Owner: QNetwork]
-- [ ] Route all TCP listen/bind paths through Port Manager; block direct socket binds outside manager path. [Owner: QNetwork]
-- [ ] Route all UDP bind/unbind paths through Port Manager; preserve ephemeral allocation policy under manager control. [Owner: QNetwork]
-- [ ] Enforce internal-caller gate for port requests (trusted process identity + capability token required). [Owner: QEvent]
-- [ ] Add owner PID + capability token tracking for every open port record and expose read-only audit snapshot command. [Owner: QEvent]
-- [ ] Implement monitor task to detect dead owners and auto-close orphaned ports. [Owner: QKernel]
-- [ ] Add inbound boundary filter stage 1: drop packets targeting ports not present in Port Table. [Owner: QNetwork]
-- [ ] Add inbound boundary filter stage 2: drop unsolicited session traffic not associated with Citadel-initiated state. [Owner: QNetwork]
-- [ ] Add protocol sanity checks (size/rate/malformed guardrails) before payload delivery to owners. [Owner: QNetwork]
-- [ ] Add structured audit events for open/close/reject/autoclose actions with owner and reason fields. [Owner: QSecurityCenter]
-- [ ] Add test coverage: capability deny cases, ownership mismatch, orphan autoclose, unsolicited inbound drop, malformed packet drop. [Owner: QNetwork]
-- [ ] Add rollout gate: default deny for unmanaged inbound traffic, with debug metrics to verify no regressions. [Owner: QKernel]
+- [x] Define `PortTableEntry` and storage container in runtime registry or dedicated manager module. [Owner: QEvent]
+- [x] Add explicit port state transitions (`Closed -> Opening -> Open -> Closing -> Closed`) and reject invalid transitions. [Owner: QEvent]
+- [x] Implement `Network.OpenPort` capability token shape (id/type/scope/issued_to/expiration) and validation helpers. [Owner: QSecurityCenter]
+- [x] Add capability scope parser for `TCP:<port>` / `UDP:<port>` and wildcard policy rules if needed. [Owner: QSecurityCenter]
+- [x] Introduce Port Manager service API: `RequestPort`, `ReleasePort`, `GetOpenPorts`, `Monitor`. [Owner: QNetwork]
+- [x] Route all TCP listen/bind paths through Port Manager; block direct socket binds outside manager path. [Owner: QNetwork]
+- [x] Route all UDP bind/unbind paths through Port Manager; preserve ephemeral allocation policy under manager control. [Owner: QNetwork]
+- [x] Enforce internal-caller gate for port requests (trusted process identity + capability token required). [Owner: QEvent]
+- [x] Add owner PID + capability token tracking for every open port record and expose read-only audit snapshot command. [Owner: QEvent]
+- [x] Implement monitor task to detect dead owners and auto-close orphaned ports. [Owner: QKernel]
+- [x] Add inbound boundary filter stage 1: drop packets targeting ports not present in Port Table. [Owner: QNetwork]
+- [x] Add inbound boundary filter stage 2: drop unsolicited session traffic not associated with Citadel-initiated state. [Owner: QNetwork]
+- [x] Add protocol sanity checks (size/rate/malformed guardrails) before payload delivery to owners. [Owner: QNetwork]
+- [x] Add structured audit events for open/close/reject/autoclose actions with owner and reason fields. [Owner: QSecurityCenter]
+- [x] Add test coverage: capability deny cases, ownership mismatch, orphan autoclose, unsolicited inbound drop, malformed packet drop. [Owner: QNetwork]
+- [x] Add rollout gate: default deny for unmanaged inbound traffic, with debug metrics to verify no regressions. [Owner: QKernel]
 
 ### 7. Phase 1 Suggested Order
-- [ ] Milestone A: Data model + token validation (`PortTableEntry`, token schema, scope checks).
-- [ ] Milestone B: Port Manager API + TCP/UDP routing through manager.
-- [ ] Milestone C: Inbound filtering pipeline (ownership, session, sanity).
-- [ ] Milestone D: Monitor + autoclose + audit events.
-- [ ] Milestone E: Tests + rollout gate + metrics verification.
+- [x] Milestone A: Data model + token validation (`PortTableEntry`, token schema, scope checks).
+- [x] Milestone B: Port Manager API + TCP/UDP routing through manager.
+- [x] Milestone C: Inbound filtering pipeline (ownership, session, sanity).
+- [x] Milestone D: Monitor + autoclose + audit events.
+- [x] Milestone E: Tests + rollout gate + metrics verification.
 
 ### 8. File Touchpoint Map (Phase 1)
 - [ ] Checklist items 1-2 (port table shape + state machine): start in `QEvent/Include/QKRuntimeRegistries.h` and `QEvent/Src/QKRuntimeRegistries.cpp` where `PortRecord`, `registerPort`, `unregisterPort`, and `findPort` currently live.

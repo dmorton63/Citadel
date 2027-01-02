@@ -271,6 +271,16 @@ target_include_directories(test_tcp_lifecycle PRIVATE
 )
 add_test(NAME tcp_lifecycle COMMAND test_tcp_lifecycle)
 
+add_executable(test_port_manager_registry
+    tools/tests/test_port_manager_registry.cpp
+    QEvent/Src/QKRuntimeRegistries.cpp
+)
+target_include_directories(test_port_manager_registry PRIVATE
+    QCCore/Include
+    QEvent/Include
+)
+add_test(NAME port_manager_registry COMMAND test_port_manager_registry)
+
 add_executable(test_udp_dhcp_session
     tools/tests/test_udp_dhcp_session.cpp
 )

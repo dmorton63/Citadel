@@ -472,6 +472,40 @@ namespace QK::Runtime
         return registerPortWithToken(protocol, port, ownerPid, nullptr, 0, PortState::Open);
     }
 
+    bool Registries::registerPortRequest(PortProtocol protocol,
+                                         QC::u16 port,
+                                         QC::u32 ownerPid,
+                                         const QC::u8 capabilityToken[16],
+                                         QC::u64 openedAtMs,
+                                         QC::u64 expiresAtMs)
+    {
+        if (!registerPortWithToken(protocol,
+                                   port,
+                                   ownerPid,
+                                   capabilityToken,
+                                   openedAtMs,
+                                   PortState::Opening))
+            return false;
+
+        for (QC::usize i = 0; i < MaxPorts; ++i)
+        {
+            if (m_ports[i].used &&
+                m_ports[i].protocol == protocol &&
+                m_ports[i].port == port)
+            {
+                m_ports[i].expiresAtMs = expiresAtMs;
+                break;
+            }
+        }
+
+        if (!transitionPortState(protocol, port, PortState::Open))
+        {
+            (void)unregisterPort(protocol, port);
+            return false;
+        }
+        return true;
+    }
+
     bool Registries::registerPortWithToken(PortProtocol protocol,
                                            QC::u16 port,
                                            QC::u32 ownerPid,
