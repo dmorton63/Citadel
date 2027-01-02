@@ -22,10 +22,11 @@ namespace QK::App
         QC::PhysAddr addressSpace = 0;
         QC::u64 permissions = 0;
         ProcessSlotState state = ProcessSlotState::Empty;
+        QC::u64 approvedNetworkPermissions = 0;
     };
 
-    // Callers must serialize process operations and keep address spaces active
-    // until execution has stopped on every CPU.
+    // Callers must keep address spaces active until execution has stopped on
+    // every CPU. Contended lifecycle operations fail rather than wait.
     class ProcessManager
     {
     public:
@@ -43,9 +44,14 @@ namespace QK::App
         QC::u32 currentPid() const;
         bool findByAddressSpace(QC::PhysAddr addressSpace, QC::u32& pid) const;
         bool copySlot(QC::u32 pid, ProcessSlotView& out) const;
-        QC::usize copySlots(ProcessSlotView* out, QC::usize capacity) const;
+        QC::Status copySlots(ProcessSlotView* out, QC::usize capacity, QC::usize& count) const;
+#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
+        QC::Status setNetworkApprovalForTest(QC::u32 pid, QC::u64 permissions);
+#endif
 
     private:
+        friend class PortGrants;
+
         struct Slot
         {
             bool used = false;
@@ -54,6 +60,8 @@ namespace QK::App
             QC::i32 exitCode = 0;
             ProcessSlotState state = ProcessSlotState::Empty;
             QC::u64 permissions = 0;
+            // Production approval remains unavailable until package-bound policy exists.
+            QC::u64 approvedNetworkPermissions = 0;
             char name[32] = {};
             ProcessImage<256> image;
         };
@@ -62,6 +70,9 @@ namespace QK::App
         ~ProcessManager();
         ProcessManager(const ProcessManager&) = delete;
         ProcessManager& operator=(const ProcessManager&) = delete;
+
+        QC::u32 currentPidLocked() const;
+        bool copySlotLocked(QC::u32 pid, ProcessSlotView& out) const;
 
         Slot m_slots[kMaxProcesses];
         QC::u32 m_nextPid = 1;

@@ -11,7 +11,7 @@ namespace QK::App
         Server,
     };
 
-    // Kernel-only grants. Callers must serialize access with ProcessManager.
+    // Kernel-only grants share a fail-closed guard with ProcessManager.
     // Grant IDs are not bearer secrets: every use checks the current process.
     class PortGrants
     {
@@ -23,9 +23,11 @@ namespace QK::App
         bool allows(QC::u64 grant, SecurityCenter::NetworkPortProtocol protocol,
                     QC::u16 port, PortGrantIntent intent) const;
         bool revoke(QC::u64 grant);
-        QC::usize revokeForOwner(QC::u32 ownerPid);
+        QC::Status revokeForOwner(QC::u32 ownerPid, QC::usize& revoked);
 
     private:
+        friend class ProcessManager;
+
         struct Entry
         {
             QC::u64 id = 0;
@@ -40,6 +42,8 @@ namespace QK::App
         PortGrants() = default;
         PortGrants(const PortGrants&) = delete;
         PortGrants& operator=(const PortGrants&) = delete;
+
+        QC::usize revokeForOwnerLocked(QC::u32 ownerPid);
 
         QC::u64 m_nextId = 1;
         Entry m_entries[kMaxGrants]{};

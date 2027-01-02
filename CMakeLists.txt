@@ -362,6 +362,8 @@ add_executable(test_cap_image
     QCCore/Src/QCString.cpp
     QCSerialization/Src/QCJson.cpp
 )
+find_package(Threads REQUIRED)
+target_link_libraries(test_cap_image PRIVATE Threads::Threads)
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_QFS_SYSCALLS=1)
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_NO_NET_SYSCALLS=1)
 target_compile_definitions(test_cap_image PRIVATE CITADEL_TEST_APP_ADDRESS_SPACE=1)

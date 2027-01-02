@@ -2,10 +2,12 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #include <vector>
 #if defined(__unix__)
 #include <csignal>
@@ -21,6 +23,7 @@
 #include "QKAppProcess.h"
 #include "QKAppProcessManager.h"
 #include "QKAppPortGrants.h"
+#include "QKAppLifecycleGuard.h"
 #include "QKCapImage.h"
 #include "QKSyscallABI.h"
 #include "QKTime.h"
@@ -600,9 +603,55 @@ int main(int argc, char** argv)
     auto& portGrants = QK::App::PortGrants::instance();
     QC::u64 portGrant = 0;
     assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                            QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::NotSupported);
+    assert(processManager.setNetworkApprovalForTest(networkPid, QK::Cap::PermissionNetClient) ==
+           QC::Status::Success);
+    assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                             QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::Success);
     assert(portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
                              QK::App::PortGrantIntent::Client));
+    {
+        std::atomic<bool> held{false};
+        std::atomic<bool> release{false};
+        std::thread holder([&] {
+            QK::App::Detail::LifecycleGuard guard;
+            assert(guard);
+            held.store(true);
+            held.notify_one();
+            release.wait(false);
+        });
+        held.wait(false);
+        QC::u64 blockedGrant = 1;
+        QC::usize revoked = 1;
+        QK::App::ProcessSlotView snapshot[2]{};
+        QC::usize snapshotCount = 1;
+        assert(processManager.copySlots(snapshot, 2, snapshotCount) == QC::Status::Busy &&
+               snapshotCount == 0);
+        assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                                QK::App::PortGrantIntent::Client, 0, blockedGrant) ==
+               QC::Status::Busy);
+        assert(blockedGrant == 0);
+        assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                                  QK::App::PortGrantIntent::Client));
+        assert(portGrants.revokeForOwner(networkPid, revoked) == QC::Status::Busy && revoked == 0);
+        assert(processManager.terminate(networkPid, 0) == QC::Status::Busy);
+        release.store(true);
+        release.notify_one();
+        holder.join();
+    }
+    QK::App::ProcessSlotView snapshot[2]{};
+    QC::usize snapshotCount = 0;
+    assert(processManager.copySlots(snapshot, 2, snapshotCount) == QC::Status::Success);
+    assert(snapshotCount == 1 && snapshot[0].pid == networkPid);
+    assert(processManager.setNetworkApprovalForTest(networkPid, 0) == QC::Status::Success);
+    assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                              QK::App::PortGrantIntent::Client));
+    assert(processManager.setNetworkApprovalForTest(networkPid, QK::Cap::PermissionNetClient) ==
+           QC::Status::Success);
+    assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                              QK::App::PortGrantIntent::Client));
+    assert(portGrants.issue(QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                            QK::App::PortGrantIntent::Client, 0, portGrant) == QC::Status::Success);
     const QC::PhysAddr networkAddressSpace = slotView.addressSpace;
     const QC::u32 otherPid = processManager.spawn("other-network-process", 0,
                                                    networkPackage.data(), networkPackage.size(),
@@ -614,6 +663,8 @@ int main(int argc, char** argv)
                                  otherTrampoline, PageFlags::Present | PageFlags::User) ==
            QC::Status::Success);
     assert(processManager.activate(otherPid) == QC::Status::Success);
+    assert(processManager.setNetworkApprovalForTest(otherPid, QK::Cap::PermissionNetClient) ==
+           QC::Status::Success);
     assert(processManager.currentPid() == networkPid);
     g_testCurrentAddressSpace = slotView.addressSpace;
     assert(processManager.currentPid() == otherPid);
@@ -627,10 +678,41 @@ int main(int argc, char** argv)
     assert(processManager.reap(otherPid, managerExitCode) == QC::Status::Success);
     pmm.freePage(otherTrampoline);
     assert(processManager.terminate(networkPid, 0) == QC::Status::Success);
-    assert(portGrants.revokeForOwner(networkPid) == 0);
+    assert(processManager.copySlot(networkPid, slotView));
+    assert(slotView.approvedNetworkPermissions == 0);
+    QC::usize revoked = 1;
+    assert(portGrants.revokeForOwner(networkPid, revoked) == QC::Status::Success && revoked == 0);
     assert(processManager.reap(networkPid, managerExitCode) == QC::Status::Success);
     pmm.freePage(networkTrampoline);
     g_testCurrentAddressSpace = kernelRoot;
+    const QC::u32 replacementPid = processManager.spawn("replacement-process", 0,
+                                                         networkPackage.data(), networkPackage.size(),
+                                                         layout, input);
+    assert(replacementPid != 0 && replacementPid != networkPid);
+    assert(processManager.copySlot(replacementPid, slotView));
+    assert(slotView.addressSpace == networkAddressSpace);
+    assert((slotView.permissions & QK::Cap::PermissionNetClient) != 0);
+    assert(slotView.approvedNetworkPermissions == 0);
+    const QC::PhysAddr replacementTrampoline = pmm.allocatePage();
+    assert(replacementTrampoline != 0);
+    assert(vmm.mapInAddressSpace(slotView.addressSpace, layout.returnAddress,
+                                 replacementTrampoline, PageFlags::Present | PageFlags::User) ==
+           QC::Status::Success);
+    assert(processManager.activate(replacementPid) == QC::Status::Success);
+    g_testCurrentAddressSpace = slotView.addressSpace;
+    assert(processManager.currentPid() == replacementPid);
+    assert(processManager.setNetworkApprovalForTest(replacementPid, QK::Cap::PermissionNetClient) ==
+           QC::Status::Success);
+    assert(!portGrants.allows(portGrant, QK::SecurityCenter::NetworkPortProtocol::UDP, 53,
+                              QK::App::PortGrantIntent::Client));
+    assert(processManager.terminate(replacementPid, 0) == QC::Status::Success);
+    assert(processManager.reap(replacementPid, managerExitCode) == QC::Status::Success);
+    pmm.freePage(replacementTrampoline);
+    g_testCurrentAddressSpace = kernelRoot;
+    QC::u32 lastPid = ~QC::u32{0};
+    assert(QK::App::Detail::allocateProcessId(lastPid) == ~QC::u32{0});
+    assert(QK::App::Detail::allocateProcessId(lastPid) == 0);
+    assert(QK::App::Detail::allocateProcessId(lastPid) == 0);
 
     assert(QK::Syscall::dispatch(QK::Syscall::Id::ProcessExit, 0) ==
            static_cast<QC::i64>(QK::Syscall::Error::NotImplemented));

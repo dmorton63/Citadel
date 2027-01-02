@@ -4,6 +4,7 @@
 #include "QKCapLoader.h"
 #include "QKAppIpc.h"
 #include "QKAppPortGrants.h"
+#include "QKAppLifecycleGuard.h"
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
 #include "QKAppNet.h"
 #endif
@@ -36,20 +37,25 @@ namespace QK::App
         Cap::Package packageInfo;
         if (Cap::validate(bytes, size, packageInfo) != Cap::ValidationError::None)
             return 0;
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return 0;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
             if (slot.used)
                 continue;
 
+            const QC::u32 pid = Detail::allocateProcessId(m_nextPid);
+            if (pid == 0)
+                return 0;
             slot.used = true;
-            slot.pid = m_nextPid++;
-            if (m_nextPid == 0)
-                m_nextPid = 1;
+            slot.pid = pid;
             slot.parentPid = parentPid;
             slot.exitCode = 0;
             slot.state = ProcessSlotState::Prepared;
             slot.permissions = packageInfo.permissions;
+            slot.approvedNetworkPermissions = 0;
             QC::String::strncpy(slot.name, name ? name : "process", sizeof(slot.name) - 1);
 
             const QC::Status status = slot.image.prepare(bytes, size, layout, context);
@@ -63,6 +69,7 @@ namespace QK::App
                         slot.pid = 0;
                         slot.parentPid = 0;
                         slot.permissions = 0;
+                        slot.approvedNetworkPermissions = 0;
                         slot.state = ProcessSlotState::Empty;
                     }
                     else
@@ -75,6 +82,8 @@ namespace QK::App
                     slot.used = false;
                     slot.pid = 0;
                     slot.parentPid = 0;
+                    slot.permissions = 0;
+                    slot.approvedNetworkPermissions = 0;
                     slot.state = ProcessSlotState::Empty;
                 }
                 return 0;
@@ -86,6 +95,9 @@ namespace QK::App
 
     QC::Status ProcessManager::activate(QC::u32 pid)
     {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
@@ -104,6 +116,9 @@ namespace QK::App
 
     QC::Status ProcessManager::terminate(QC::u32 pid, QC::i32 exitCode)
     {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
@@ -116,7 +131,8 @@ namespace QK::App
                 return status;
             slot.exitCode = exitCode;
             slot.state = ProcessSlotState::Exited;
-            (void)PortGrants::instance().revokeForOwner(pid);
+            slot.approvedNetworkPermissions = 0;
+            (void)PortGrants::instance().revokeForOwnerLocked(pid);
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(pid);
 #endif
@@ -127,6 +143,9 @@ namespace QK::App
 
     QC::Status ProcessManager::cancel(QC::u32 pid)
     {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
@@ -143,9 +162,10 @@ namespace QK::App
             slot.parentPid = 0;
             slot.exitCode = 0;
             slot.permissions = 0;
+            slot.approvedNetworkPermissions = 0;
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
-            (void)PortGrants::instance().revokeForOwner(ownerPid);
+            (void)PortGrants::instance().revokeForOwnerLocked(ownerPid);
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
@@ -156,6 +176,9 @@ namespace QK::App
 
     QC::Status ProcessManager::reap(QC::u32 pid, QC::i32& exitCode)
     {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             Slot& slot = m_slots[i];
@@ -173,9 +196,10 @@ namespace QK::App
             slot.parentPid = 0;
             slot.exitCode = 0;
             slot.permissions = 0;
+            slot.approvedNetworkPermissions = 0;
             slot.state = ProcessSlotState::Empty;
             (void)IpcManager::instance().closeForOwner(ownerPid);
-            (void)PortGrants::instance().revokeForOwner(ownerPid);
+            (void)PortGrants::instance().revokeForOwnerLocked(ownerPid);
 #ifndef CITADEL_TEST_NO_NET_SYSCALLS
             (void)NetManager::instance().closeForOwner(ownerPid);
 #endif
@@ -185,6 +209,12 @@ namespace QK::App
     }
 
     QC::u32 ProcessManager::currentPid() const
+    {
+        Detail::LifecycleGuard guard;
+        return guard ? currentPidLocked() : 0;
+    }
+
+    QC::u32 ProcessManager::currentPidLocked() const
     {
 #ifdef CITADEL_TEST_APP_ADDRESS_SPACE
         const QC::PhysAddr addressSpace = appTestCurrentAddressSpace();
@@ -205,6 +235,9 @@ namespace QK::App
 
     bool ProcessManager::findByAddressSpace(QC::PhysAddr addressSpace, QC::u32& pid) const
     {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return false;
         if (!addressSpace)
             return false;
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
@@ -222,31 +255,67 @@ namespace QK::App
 
     bool ProcessManager::copySlot(QC::u32 pid, ProcessSlotView& out) const
     {
+        Detail::LifecycleGuard guard;
+        return guard && copySlotLocked(pid, out);
+    }
+
+    bool ProcessManager::copySlotLocked(QC::u32 pid, ProcessSlotView& out) const
+    {
         for (QC::u32 i = 0; i < kMaxProcesses; ++i)
         {
             const Slot& slot = m_slots[i];
             if (slot.used && slot.pid == pid)
             {
                 out = {slot.pid, slot.parentPid, slot.exitCode,
-                       slot.image.image().addressSpace(), slot.permissions, slot.state};
+                       slot.image.image().addressSpace(), slot.permissions, slot.state,
+                       slot.approvedNetworkPermissions};
                 return true;
             }
         }
         return false;
     }
 
-    QC::usize ProcessManager::copySlots(ProcessSlotView* out, QC::usize capacity) const
+    QC::Status ProcessManager::copySlots(ProcessSlotView* out, QC::usize capacity,
+                                         QC::usize& count) const
     {
+        count = 0;
         if (!out || capacity == 0)
-            return 0;
-        QC::usize count = 0;
+            return QC::Status::InvalidParam;
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
         for (QC::u32 i = 0; i < kMaxProcesses && count < capacity; ++i)
         {
             const Slot& slot = m_slots[i];
             if (slot.used)
                 out[count++] = {slot.pid, slot.parentPid, slot.exitCode,
-                                slot.image.image().addressSpace(), slot.permissions, slot.state};
+                                slot.image.image().addressSpace(), slot.permissions, slot.state,
+                                slot.approvedNetworkPermissions};
         }
-        return count;
+        return QC::Status::Success;
     }
+
+#ifdef CITADEL_TEST_APP_ADDRESS_SPACE
+    QC::Status ProcessManager::setNetworkApprovalForTest(QC::u32 pid, QC::u64 permissions)
+    {
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
+        const QC::u64 networkPermissions = Cap::PermissionNetClient | Cap::PermissionNetServer;
+        for (Slot& slot : m_slots)
+        {
+            if (slot.used && slot.pid == pid)
+            {
+                if ((permissions & ~networkPermissions) != 0 ||
+                    (permissions & slot.permissions) != permissions)
+                    return QC::Status::InvalidParam;
+                if ((slot.approvedNetworkPermissions & ~permissions) != 0)
+                    (void)PortGrants::instance().revokeForOwnerLocked(pid);
+                slot.approvedNetworkPermissions = permissions;
+                return QC::Status::Success;
+            }
+        }
+        return QC::Status::NotFound;
+    }
+#endif
 }

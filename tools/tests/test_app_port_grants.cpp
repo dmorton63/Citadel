@@ -12,6 +12,7 @@ namespace
 {
     QC::u32 currentPid = 0;
     QC::u64 permissions = 0;
+    QC::u64 approvedPermissions = 0;
     QK::App::ProcessSlotState state = QK::App::ProcessSlotState::Running;
     bool clockAvailable = true;
     QC::u64 nowMs = 10;
@@ -26,13 +27,14 @@ namespace QK::App
         static ProcessManager manager;
         return manager;
     }
-    QC::u32 ProcessManager::currentPid() const { return ::currentPid; }
-    bool ProcessManager::copySlot(QC::u32 pid, ProcessSlotView& out) const
+    QC::u32 ProcessManager::currentPidLocked() const { return ::currentPid; }
+    bool ProcessManager::copySlotLocked(QC::u32 pid, ProcessSlotView& out) const
     {
         if (pid == 0 || pid != ::currentPid)
             return false;
         out.pid = pid;
         out.permissions = permissions;
+        out.approvedNetworkPermissions = approvedPermissions;
         out.state = state;
         return true;
     }
@@ -66,6 +68,8 @@ int main()
 
     currentPid = 7;
     permissions = QK::Cap::PermissionNetClient;
+    assert(grants.issue(Protocol::TCP, 443, Intent::Client, 0, grant) == QC::Status::NotSupported);
+    approvedPermissions = permissions;
     assert(grants.issue(Protocol::TCP, 443, Intent::Server, 0, grant) == QC::Status::NotSupported);
     assert(grants.issue(Protocol::Unknown, 443, Intent::Client, 0, grant) == QC::Status::InvalidParam);
     assert(grants.issue(Protocol::TCP, 0, Intent::Client, 0, grant) == QC::Status::InvalidParam);
@@ -105,10 +109,13 @@ int main()
     QC::u64 replacement = 0;
     assert(grants.issue(Protocol::UDP, 53, Intent::Client, 0, replacement) == QC::Status::Success);
     assert(replacement != grant);
-    assert(grants.revokeForOwner(7) == 1);
+    QC::usize revoked = 0;
+    assert(grants.revokeForOwner(7, revoked) == QC::Status::Success);
+    assert(revoked == 1);
     assert(!grants.allows(replacement, Protocol::UDP, 53, Intent::Client));
 
     permissions = QK::Cap::PermissionNetServer;
+    approvedPermissions = permissions;
     QC::u64 ids[64]{};
     for (QC::u64& id : ids)
         assert(grants.issue(Protocol::TCP, 8080, Intent::Server, 0, id) == QC::Status::Success);
@@ -116,5 +123,6 @@ int main()
     QC::u64 overflow = 123;
     assert(grants.issue(Protocol::TCP, 8080, Intent::Server, 0, overflow) == QC::Status::OutOfMemory);
     assert(overflow == 0);
-    assert(grants.revokeForOwner(7) == 64);
+    assert(grants.revokeForOwner(7, revoked) == QC::Status::Success);
+    assert(revoked == 64);
 }

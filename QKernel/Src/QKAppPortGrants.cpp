@@ -1,24 +1,24 @@
 #include "QKAppPortGrants.h"
 
 #include "QKAppProcessManager.h"
+#include "QKAppLifecycleGuard.h"
 #include "QKTime.h"
 
 namespace QK::App
 {
     namespace
     {
-        bool permitted(QC::u32 pid, PortGrantIntent intent)
+        bool permitted(const ProcessSlotView& process, PortGrantIntent intent)
         {
-            if (pid == 0 || (intent != PortGrantIntent::Client && intent != PortGrantIntent::Server))
+            if (process.pid == 0 ||
+                (intent != PortGrantIntent::Client && intent != PortGrantIntent::Server))
                 return false;
-            ProcessSlotView process{};
-            if (!ProcessManager::instance().copySlot(pid, process) ||
-                process.state != ProcessSlotState::Running)
+            if (process.state != ProcessSlotState::Running)
                 return false;
             const QC::u64 permission = intent == PortGrantIntent::Client
                                            ? Cap::PermissionNetClient
                                            : Cap::PermissionNetServer;
-            return (process.permissions & permission) != 0;
+            return (process.permissions & process.approvedNetworkPermissions & permission) != 0;
         }
 
         bool validProtocol(SecurityCenter::NetworkPortProtocol protocol)
@@ -41,8 +41,13 @@ namespace QK::App
         if (!validProtocol(protocol) || port == 0 ||
             (intent != PortGrantIntent::Client && intent != PortGrantIntent::Server))
             return QC::Status::InvalidParam;
-        const QC::u32 ownerPid = ProcessManager::instance().currentPid();
-        if (!permitted(ownerPid, intent))
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
+        auto& processes = ProcessManager::instance();
+        const QC::u32 ownerPid = processes.currentPidLocked();
+        ProcessSlotView process{};
+        if (!processes.copySlotLocked(ownerPid, process) || !permitted(process, intent))
             return QC::Status::NotSupported;
         const bool timeAvailable = QK::Time::available();
         const QC::u64 nowMs = timeAvailable ? QK::Time::milliseconds() : 0;
@@ -74,8 +79,13 @@ namespace QK::App
     {
         if (grant == 0 || !validProtocol(protocol) || port == 0)
             return false;
-        const QC::u32 ownerPid = ProcessManager::instance().currentPid();
-        if (!permitted(ownerPid, intent))
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return false;
+        auto& processes = ProcessManager::instance();
+        const QC::u32 ownerPid = processes.currentPidLocked();
+        ProcessSlotView process{};
+        if (!processes.copySlotLocked(ownerPid, process) || !permitted(process, intent))
             return false;
         for (const Entry& entry : m_entries)
         {
@@ -94,10 +104,14 @@ namespace QK::App
 
     bool PortGrants::revoke(QC::u64 grant)
     {
-        const QC::u32 ownerPid = ProcessManager::instance().currentPid();
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return false;
+        auto& processes = ProcessManager::instance();
+        const QC::u32 ownerPid = processes.currentPidLocked();
         ProcessSlotView process{};
         if (grant == 0 || ownerPid == 0 ||
-            !ProcessManager::instance().copySlot(ownerPid, process) ||
+            !processes.copySlotLocked(ownerPid, process) ||
             process.state != ProcessSlotState::Running)
             return false;
         for (Entry& entry : m_entries)
@@ -111,7 +125,19 @@ namespace QK::App
         return false;
     }
 
-    QC::usize PortGrants::revokeForOwner(QC::u32 ownerPid)
+    QC::Status PortGrants::revokeForOwner(QC::u32 ownerPid, QC::usize& revoked)
+    {
+        revoked = 0;
+        if (!ownerPid)
+            return QC::Status::InvalidParam;
+        Detail::LifecycleGuard guard;
+        if (!guard)
+            return QC::Status::Busy;
+        revoked = revokeForOwnerLocked(ownerPid);
+        return QC::Status::Success;
+    }
+
+    QC::usize PortGrants::revokeForOwnerLocked(QC::u32 ownerPid)
     {
         if (ownerPid == 0)
             return 0;
