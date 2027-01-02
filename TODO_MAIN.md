@@ -752,6 +752,9 @@ and process teardown must wait until the address space is inactive on all CPUs.
 CAP manifests are unsigned and their requested permissions currently become
 process permissions without independent authorization; do not treat them as
 trusted port policy when enabling application networking.
+Require explicit local approval of the exact app package before granting its
+network permissions; an approval workflow and protected storage are not yet
+implemented.
 Application socket creation is disabled until those guarantees are implemented;
 kernel networking remains available. The unsafe experimental port monitor was
 removed until it can safely release all resources held by an owner.
